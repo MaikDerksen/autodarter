@@ -697,7 +697,7 @@ class Detector:
         if len(observations) >= 3:
             for o in observations:
                 self.agreement.setdefault(o.camera, deque(maxlen=AGREEMENT_WINDOW)).append(o.camera in cams)
-        number, multiplier = score(x, y)
+        number, multiplier = score(x, y, getattr(self.settings, "rings", None))
         tips = {}
         for idx in cams:
             cam = self.cams[idx]

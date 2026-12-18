@@ -162,6 +162,29 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
     return toPack((await getPack(req.params.id))!, me);
   });
 
+  /** Use a recording for other calls as well (e.g. one "Bust" sound also for "No score"). */
+  app.post<{ Params: { id: string; key: string } }>('/api/voice-packs/:id/clips/:key/copy', async (req) => {
+    const me = userId(req);
+    await ownPack(req.params.id, me);
+    const body = parse(z.object({ to: z.array(z.string()).min(1).max(80) }), req.body);
+    const targets = [...new Set(body.to)].filter((k) => k !== req.params.key);
+    if (!targets.every(isVoiceKey)) throw new HttpError(400, 'Unbekannte Ansage');
+    const [clip] = await query<{ mime: string; data: Buffer }>('SELECT mime, data FROM voice_clips WHERE pack_id = $1 AND key = $2', [
+      req.params.id,
+      req.params.key,
+    ]);
+    if (!clip) throw new HttpError(404, 'Aufnahme nicht gefunden');
+    for (const key of targets) {
+      await query(
+        `INSERT INTO voice_clips(pack_id, key, mime, data) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (pack_id, key) DO UPDATE SET mime = EXCLUDED.mime, data = EXCLUDED.data, updated_at = now()`,
+        [req.params.id, key, clip.mime, clip.data],
+      );
+    }
+    await touch(req.params.id);
+    return toPack((await getPack(req.params.id))!, me);
+  });
+
   app.delete<{ Params: { id: string; key: string } }>('/api/voice-packs/:id/clips/:key', async (req) => {
     const me = userId(req);
     await ownPack(req.params.id, me);

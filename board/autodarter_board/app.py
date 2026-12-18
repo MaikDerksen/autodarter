@@ -547,6 +547,11 @@ class BoardApp:
                 if frame is not None:
                     data, w, h = await asyncio.to_thread(encode_jpeg, frame, None, 90)
             await self.send({"type": "snapshot", "requestId": msg.get("requestId"), "camera": int(msg.get("camera", 0)), "data": data, "width": w, "height": h})
+        elif t == "measure_rings":
+            from .rings import measure_rings
+
+            result = await asyncio.to_thread(measure_rings, self.detector)
+            await self.send({"type": "rings", "requestId": msg.get("requestId"), "result": result})
         elif t == "report_request":
             # in the background: pings and darts must not wait for the images
             self._report_task = asyncio.create_task(self.send_report(msg))

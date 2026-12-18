@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import {
+  CRICKET_TARGETS,
   describeSettings,
   type BoardActiveMatch,
   type BoardSummary,
@@ -11,9 +12,11 @@ import {
   type MatchSettings,
   type MatchState,
   type MatchSummary,
+  type TournamentSummary,
   type VoiceMode,
 } from '@shared';
 import { FriendMatches } from '@/components/FriendMatches';
+import { TournamentRow } from '@/components/TournamentRow';
 import { OnlineDot } from '@/components/OnlineDot';
 import { Badge, Button, Card, ErrorText, H2, P, Row, Screen, Segmented, Stepper, styles as ui } from '@/components/ui';
 import { ApiError, api, errorMessage } from '@/lib/api';
@@ -21,7 +24,7 @@ import { useAuth } from '@/lib/auth';
 import { boardBadge } from '@/lib/boardState';
 import { confirm } from '@/lib/confirm';
 import { useFriends } from '@/lib/friends';
-import { useBoards, useRunningMatches } from '@/lib/hooks';
+import { useBoards, useFocusFetch, useRunningMatches } from '@/lib/hooks';
 import { live, useLiveMessages } from '@/lib/live';
 import { getItem, setItem } from '@/lib/storage';
 import { colors, radius } from '@/lib/theme';
@@ -43,6 +46,9 @@ interface PlayerDraft {
 const voiceSlot = (p: PlayerDraft) => (p.self ? 'self' : p.userId ? `u:${p.userId}` : `g:${p.name}`);
 
 const LAST_SETUP_KEY = 'autodarter.lastSetup';
+/** v2: new defaults (Around the Clock with jumps, random order) - older saved setups do not override them */
+const SETUP_VERSION = 2;
+const CRICKET_CHOICES = [20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 25];
 
 /** A board is free when nobody else is playing on it. */
 function busyBy(board: BoardSummary, me: string | undefined): BoardActiveMatch | null {
@@ -61,6 +67,8 @@ export default function PlayScreen() {
   const running = useRunningMatches();
   const friends = useFriends();
   const voicePacks = useVoicePacks();
+  const tournaments = useFocusFetch<TournamentSummary[]>('/api/tournaments');
+  const activeTournaments = (tournaments.data ?? []).filter((t) => t.status === 'running');
   const [mode, setMode] = useState<Mode>('301');
   const [inMode, setInMode] = useState<InOutMode>('straight');
   const [outMode, setOutMode] = useState<InOutMode>('double');
@@ -68,7 +76,10 @@ export default function PlayScreen() {
   const [variant, setVariant] = useState<'standard' | 'cutthroat'>('standard');
   const [maxRounds, setMaxRounds] = useState(20);
   const [atcHits, setAtcHits] = useState<AtcHits>('any');
-  const [atcSkip, setAtcSkip] = useState(false);
+  const [atcSkip, setAtcSkip] = useState(true);
+  const [randomOrder, setRandomOrder] = useState(true);
+  /** cricket: the numbers that count (null = standard 20 to 15 + bull) */
+  const [cricketNums, setCricketNums] = useState<number[] | null>(null);
   const [atcBull, setAtcBull] = useState(true);
   const [boardId, setBoardId] = useState<string | null | undefined>(undefined);
   const lastBoard = useRef<string | null>(null);
@@ -97,7 +108,9 @@ export default function PlayScreen() {
         if (s.variant) setVariant(s.variant);
         if (typeof s.maxRounds === 'number') setMaxRounds(s.maxRounds);
         if (s.atcHits) setAtcHits(s.atcHits);
-        if (typeof s.atcSkip === 'boolean') setAtcSkip(s.atcSkip);
+        if (typeof s.atcSkip === 'boolean' && s.v >= SETUP_VERSION) setAtcSkip(s.atcSkip);
+        if (typeof s.randomOrder === 'boolean' && s.v >= SETUP_VERSION) setRandomOrder(s.randomOrder);
+        if (Array.isArray(s.cricketNums) && s.cricketNums.length) setCricketNums(s.cricketNums);
         if (typeof s.atcBull === 'boolean') setAtcBull(s.atcBull);
         if (typeof s.boardId === 'string') lastBoard.current = s.boardId;
         if (s.voiceMode === 'own' || s.voiceMode === 'host') setVoiceMode(s.voiceMode);
@@ -173,7 +186,7 @@ export default function PlayScreen() {
 
   const settings: MatchSettings =
     mode === 'cricket'
-      ? { mode: 'cricket', variant, legs, maxRounds }
+      ? { mode: 'cricket', variant, legs, maxRounds, ...(cricketNums?.length ? { targets: cricketNums } : {}) }
       : mode === 'atc'
         ? { mode: 'atc', hits: atcHits, skip: atcSkip && atcHits === 'any', bull: atcBull, legs }
         : { mode: 'x01', startScore: Number(mode), inMode, outMode, legs };
@@ -192,12 +205,14 @@ export default function PlayScreen() {
           })),
           boardId: boardId ?? null,
           voiceMode,
+          randomOrder: randomOrder && players.length > 1,
           force,
         },
       });
       await setItem(
         LAST_SETUP_KEY,
         JSON.stringify({
+          v: SETUP_VERSION,
           mode,
           inMode,
           outMode,
@@ -207,6 +222,8 @@ export default function PlayScreen() {
           atcHits,
           atcSkip,
           atcBull,
+          randomOrder,
+          cricketNums,
           boardId,
           voiceMode,
           voices: Object.fromEntries(players.filter((p) => chosenVoice(p) !== undefined).map((p) => [voiceSlot(p), chosenVoice(p)])),
@@ -281,6 +298,18 @@ export default function PlayScreen() {
           ))}
         </Card>
       ) : null}
+
+      <Card>
+        <Row style={{ justifyContent: 'space-between' }}>
+          <H2>Turniere</H2>
+          <Button small variant="ghost" icon="trophy-outline" title={activeTournaments.length ? 'Alle' : 'Turnier erstellen'} onPress={() => router.push(activeTournaments.length ? '/tournaments' : '/tournaments/new')} />
+        </Row>
+        {activeTournaments.length ? (
+          activeTournaments.slice(0, 3).map((t) => <TournamentRow key={t.id} t={t} />)
+        ) : (
+          <P muted>Ein K.-o.-Turnier mit Freunden über Wochen oder Monate – jeder spielt sein Turnierspiel, wann er will.</P>
+        )}
+      </Card>
 
       <Card>
         <H2>Neues Spiel</H2>
@@ -358,6 +387,33 @@ export default function PlayScreen() {
               value={maxRounds}
               onChange={setMaxRounds}
             />
+            <Text style={ui.label}>Zahlen, die zählen</Text>
+            <Segmented<'standard' | 'own'>
+              options={[
+                { value: 'standard', label: '20 bis 15 + Bull' },
+                { value: 'own', label: 'Eigene Auswahl' },
+              ]}
+              value={cricketNums ? 'own' : 'standard'}
+              onChange={(v) => setCricketNums(v === 'own' ? (cricketNums ?? CRICKET_TARGETS) : null)}
+            />
+            {cricketNums ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {CRICKET_CHOICES.map((n) => {
+                  const on = cricketNums.includes(n);
+                  return (
+                    <Pressable
+                      key={n}
+                      onPress={() => setCricketNums(on ? (cricketNums.length > 1 ? cricketNums.filter((x) => x !== n) : cricketNums) : [...cricketNums, n])}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: on }}
+                      style={[numStyle, on && { backgroundColor: colors.accentDim, borderColor: colors.accent }]}
+                    >
+                      <Text style={{ color: on ? colors.text : colors.muted, fontWeight: '800' }}>{n === 25 ? 'Bull' : n}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
           </>
         )}
         <Text style={ui.label}>Legs</Text>
@@ -410,12 +466,28 @@ export default function PlayScreen() {
                 </View>
               ) : null}
             </View>
-            {i > 0 ? <Button small variant="ghost" icon="arrow-up" onPress={() => movePlayer(i)} /> : null}
+            {i > 0 && !randomOrder ? <Button small variant="ghost" icon="arrow-up" label="Nach oben" onPress={() => movePlayer(i)} /> : null}
             {players.length > 1 ? (
               <Button small variant="ghost" icon="close" onPress={() => setPlayers((x) => x.filter((y) => y.key !== p.key))} />
             ) : null}
           </View>
         ))}
+        {players.length > 1 ? (
+          <>
+            <Text style={ui.label}>Reihenfolge</Text>
+            <Segmented<'random' | 'list'>
+              options={[
+                { value: 'random', label: 'Zufällig auslosen' },
+                { value: 'list', label: 'Wie in der Liste' },
+              ]}
+              value={randomOrder ? 'random' : 'list'}
+              onChange={(v) => setRandomOrder(v === 'random')}
+            />
+            <Text style={{ color: colors.faint, fontSize: 12 }}>
+              {randomOrder ? 'Wer anfängt und wer folgt, wird beim Start ausgelost.' : 'Der Erste in der Liste fängt an – mit dem Pfeil umsortieren.'}
+            </Text>
+          </>
+        ) : null}
         <Text style={ui.label}>Ansagen</Text>
         <Segmented<VoiceMode>
           options={[
@@ -544,6 +616,17 @@ const rowStyle = {
   backgroundColor: colors.bg,
 };
 const selectedStyle = { borderWidth: 1, borderColor: colors.accent };
+const numStyle = {
+  minWidth: 44,
+  height: 40,
+  paddingHorizontal: 8,
+  borderRadius: radius.sm,
+  borderWidth: 1,
+  borderColor: colors.border,
+  backgroundColor: colors.bg,
+  alignItems: 'center' as const,
+  justifyContent: 'center' as const,
+};
 const chipStyle = {
   flexDirection: 'row' as const,
   alignItems: 'center' as const,

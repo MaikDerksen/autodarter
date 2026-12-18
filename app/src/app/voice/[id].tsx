@@ -61,6 +61,8 @@ export default function VoicePackScreen() {
   const [name, setName] = useState<string | null>(null);
   /** file (or existing clip) that is being trimmed for the selected call */
   const [trim, setTrim] = useState<{ key: string; buffer: AudioBuffer } | null>(null);
+  /** "use this recording for other calls too": the calls picked for it */
+  const [copyTo, setCopyTo] = useState<string[] | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => () => {
@@ -151,6 +153,19 @@ export default function VoicePackScreen() {
       setTrim(null);
     });
 
+  const copyClip = () =>
+    run('copy', async () => {
+      if (!copyTo?.length) return;
+      replacePack(await api<VoicePack>(`/api/voice-packs/${pack.id}/clips/${selected}/copy`, { body: { to: copyTo } }));
+      setCopyTo(null);
+    });
+  const toggleCopy = (keys: string[]) => {
+    if (!copyTo) return;
+    const all = keys.filter((k) => k !== selected);
+    const on = all.every((k) => copyTo.includes(k));
+    setCopyTo(on ? copyTo.filter((k) => !all.includes(k)) : [...new Set([...copyTo, ...all])]);
+  };
+
   const removeClip = () =>
     run('delete', async () => {
       replacePack(await api<VoicePack>(`/api/voice-packs/${pack.id}/clips/${selected}`, { method: 'DELETE' }));
@@ -199,12 +214,14 @@ export default function VoicePackScreen() {
   const chip = (key: string, label?: string) => {
     const active = key === selected;
     const has = recorded.has(key);
+    const target = !!copyTo?.includes(key);
     return (
       <Pressable
         key={key}
-        onPress={() => !recording && !trim && setSelected(key)}
-        accessibilityRole="button"
-        style={({ pressed }) => [s.chip, has && s.chipRecorded, active && s.chipActive, pressed && { opacity: 0.8 }]}
+        onPress={() => (copyTo ? key !== selected && toggleCopy([key]) : !recording && !trim && setSelected(key))}
+        accessibilityRole={copyTo ? 'checkbox' : 'button'}
+        accessibilityState={copyTo ? { checked: target } : undefined}
+        style={({ pressed }) => [s.chip, has && s.chipRecorded, active && s.chipActive, target && s.chipTarget, pressed && { opacity: 0.8 }]}
       >
         {has ? <Ionicons name="checkmark-circle" size={14} color={active ? colors.text : colors.accent} /> : null}
         <Text style={[s.chipText, active && { color: colors.text }]}>{label ?? voiceLabel(key)}</Text>
@@ -271,7 +288,23 @@ export default function VoicePackScreen() {
               </View>
             ) : null}
           </View>
-          {trim ? (
+          {copyTo ? (
+            <View style={{ gap: 8 }}>
+              <Text style={s.copyText}>
+                Tippe unten alle Ansagen an, die diese Aufnahme auch bekommen sollen. Vorhandene Aufnahmen dort werden ersetzt.
+              </Text>
+              <Row wrap>
+                <Button
+                  title={copyTo.length ? `Für ${copyTo.length} übernehmen` : 'Ansagen wählen'}
+                  icon="copy"
+                  onPress={copyClip}
+                  disabled={!copyTo.length}
+                  loading={busy === 'copy'}
+                />
+                <Button title="Abbrechen" variant="ghost" onPress={() => setCopyTo(null)} />
+              </Row>
+            </View>
+          ) : trim ? (
             <ClipTrimmer
               buffer={trim.buffer}
               maxSeconds={VOICE_MAX_SECONDS}
@@ -305,6 +338,9 @@ export default function VoicePackScreen() {
             ) : null}
             {mine && isRec && canEditAudio() && !recording ? (
               <Button title="Zuschneiden" icon="cut" variant="ghost" onPress={trimExisting} loading={busy === 'trimLoad'} />
+            ) : null}
+            {mine && isRec && !recording ? (
+              <Button title="Für andere übernehmen" icon="copy" variant="secondary" onPress={() => setCopyTo([])} />
             ) : null}
             {mine && isRec ? (
               <Button title="Aufnahme löschen" icon="trash" variant="ghost" onPress={removeClip} loading={busy === 'delete'} disabled={!!recording} />
@@ -366,7 +402,14 @@ export default function VoicePackScreen() {
               if (!keys.length) return null;
               return (
                 <View key={g.title} style={{ gap: 6 }}>
-                  <Text style={s.hint}>{g.title}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <Text style={s.hint}>{g.title}</Text>
+                    {copyTo ? (
+                      <Pressable onPress={() => toggleCopy(keys)} accessibilityRole="button">
+                        <Text style={s.allLink}>alle {g.title === 'Bull & Miss' ? '' : g.title + 's'}</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
                   <View style={s.grid}>{keys.map((k) => chip(k, k.replace(/^dart_/, '').replace('S25', '25').replace('D25', 'Bull').replace('MISS', 'Miss')))}</View>
                 </View>
               );
@@ -404,6 +447,9 @@ const s = StyleSheet.create({
   chipRecorded: { borderColor: colors.accentDim, backgroundColor: '#0f2418' },
   chipActive: { borderColor: colors.accent, backgroundColor: colors.accentDim },
   chipGhost: { borderStyle: 'dashed' },
+  chipTarget: { borderColor: colors.warning, backgroundColor: '#2a1f05' },
+  copyText: { color: colors.warning, fontSize: 13 },
+  allLink: { color: colors.info, fontSize: 12, fontWeight: '700' },
   chipText: { color: colors.muted, fontWeight: '700', fontSize: 13 },
   hint: { color: colors.faint, fontSize: 12, fontWeight: '700', textTransform: 'uppercase' },
 });

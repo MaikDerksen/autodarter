@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 import { z } from 'zod';
-import { CALIBRATION_POINTS } from '@shared/board';
+import { CALIBRATION_POINTS, validRings, type BoardRings } from '@shared/board';
 import type {
   BoardActiveMatch,
   BoardMember,
@@ -52,7 +52,7 @@ interface LiveBoard {
 
 type BoardReply = Extract<
   BoardToServer,
-  { type: 'snapshot' } | { type: 'auto_calibration' } | { type: 'report_file' } | { type: 'report_done' }
+  { type: 'snapshot' } | { type: 'auto_calibration' } | { type: 'report_file' } | { type: 'report_done' } | { type: 'rings' }
 >;
 
 const live = new Map<string, LiveBoard>();
@@ -442,6 +442,7 @@ async function onBoardMessage(board: LiveBoard, msg: BoardToServer): Promise<voi
     case 'auto_calibration':
     case 'report_file':
     case 'report_done':
+    case 'rings':
       board.pending.get(msg.requestId)?.(msg);
       break;
     case 'pong':
@@ -477,8 +478,18 @@ const settingsBody = z
     takeoutArea: z.number().int().min(500).max(200000),
     settleFrames: z.number().int().min(1).max(30),
     bounceOut: z.number().int().min(0).max(1),
+    rings: z
+      .object({ tripleInner: z.number(), tripleOuter: z.number(), doubleInner: z.number(), doubleOuter: z.number() })
+      .refine(validRings, 'Unplausible Ringmaße')
+      .nullable(),
   })
   .partial();
+
+/** Measured ring radii of a board (null = standard). Used to score its darts. */
+export function boardRings(id: string): BoardRings | null {
+  const r = live.get(id)?.settings?.rings;
+  return validRings(r) ? r : null;
+}
 
 /** Commands every member may send; the rest only the owner. */
 const MEMBER_COMMANDS = new Set(['start', 'stop', 'reset', 'rescan', 'restart']);
@@ -677,6 +688,13 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
       throw new HttpError(409, 'Board ist offline');
     }
     return { ok: true };
+  });
+
+  /** Measure the double / treble rings of the board in the camera images (proposal, nothing is saved). */
+  app.post<{ Params: { id: string } }>('/api/boards/:id/rings/measure', async (req) => {
+    await requireOwner(req.params.id, userId(req));
+    const res = await boardRequest<Extract<BoardReply, { type: 'rings' }>>(req.params.id, (requestId) => ({ type: 'measure_rings', requestId }), 30000);
+    return res.result;
   });
 
   app.put<{ Params: { id: string } }>('/api/boards/:id/settings', async (req) => {

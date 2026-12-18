@@ -2,6 +2,14 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { MatchState } from '@shared';
 import { colors, radius } from '@/lib/theme';
 
+/** "Pause" / "raus" next to a player who does not play right now. */
+function Away({ state, i }: { state: MatchState; i: number }) {
+  const left = state.left?.[i];
+  if (!left && !state.paused?.[i]) return null;
+  return <Text style={[styles.away, left ? { color: colors.faint } : null]}>{left ? 'raus' : '☕ Pause'}</Text>;
+}
+const off = (state: MatchState, i: number) => (state.left?.[i] || state.paused?.[i] ? { opacity: 0.5 } : null);
+
 export function X01Scoreboard({ state, compact }: { state: MatchState; compact?: boolean }) {
   const lastTurn = (p: number) => {
     const leg = state.legs[state.legs.length - 1];
@@ -15,11 +23,12 @@ export function X01Scoreboard({ state, compact }: { state: MatchState; compact?:
         const lt = lastTurn(i);
         const s = state.stats[i];
         return (
-          <View key={p.id} style={[styles.player, active && styles.playerActive, compact && { minWidth: 140 }]}>
+          <View key={p.id} style={[styles.player, active && styles.playerActive, compact && { minWidth: 140 }, off(state, i)]}>
             <View style={styles.playerHead}>
               <Text style={[styles.name, active && { color: colors.text }]} numberOfLines={1}>
                 {p.name}
               </Text>
+              <Away state={state} i={i} />
               {state.settings.legs > 1 ? <Text style={styles.legs}>{state.legsWon[i]} Legs</Text> : null}
             </View>
             <Text style={[styles.remaining, compact && { fontSize: 48 }, active && { color: colors.text }]}>{state.remaining[i]}</Text>
@@ -48,11 +57,12 @@ export function AtcScoreboard({ state, compact }: { state: MatchState; compact?:
         const target = a.targets[a.progress[i]];
         const s = state.stats[i];
         return (
-          <View key={p.id} style={[styles.player, active && styles.playerActive, compact && { minWidth: 140 }]}>
+          <View key={p.id} style={[styles.player, active && styles.playerActive, compact && { minWidth: 140 }, off(state, i)]}>
             <View style={styles.playerHead}>
               <Text style={[styles.name, active && { color: colors.text }]} numberOfLines={1}>
                 {p.name}
               </Text>
+              <Away state={state} i={i} />
               {state.settings.legs > 1 ? <Text style={styles.legs}>{state.legsWon[i]} Legs</Text> : null}
             </View>
             <Text style={[styles.remaining, compact && { fontSize: 48 }, active && { color: colors.text }]}>
@@ -98,10 +108,14 @@ export function CricketScoreboard({ state, compact }: { state: MatchState; compa
       <View style={styles.cRow}>
         <Text style={[styles.cTarget, { color: colors.muted }]} />
         {state.players.map((p, i) => (
-          <View key={p.id} style={[styles.cCell, styles.cHead, compact && styles.cHeadCompact, i === state.currentPlayer && !state.finished && styles.cActive]}>
+          <View
+            key={p.id}
+            style={[styles.cCell, styles.cHead, compact && styles.cHeadCompact, i === state.currentPlayer && !state.finished && styles.cActive, off(state, i)]}
+          >
             <Text style={styles.cName} numberOfLines={1}>
               {p.name}
             </Text>
+            <Away state={state} i={i} />
             <Text style={styles.cPoints}>{c.points[i]}</Text>
             {state.settings.legs > 1 ? <Text style={styles.legs}>{state.legsWon[i]} Legs</Text> : null}
           </View>
@@ -133,6 +147,7 @@ export function CricketScoreboard({ state, compact }: { state: MatchState; compa
 }
 
 const styles = StyleSheet.create({
+  away: { color: colors.warning, fontSize: 12, fontWeight: '700' },
   players: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   player: {
     flexGrow: 1,

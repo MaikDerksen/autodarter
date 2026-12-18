@@ -33,6 +33,9 @@ function RootStack() {
           <Stack.Screen name="voice/index" options={{ title: 'Stimmen' }} />
           <Stack.Screen name="voice/[id]" options={{ title: 'Stimmen-Paket' }} />
           <Stack.Screen name="reports/index" options={{ title: 'Fehlerberichte' }} />
+          <Stack.Screen name="tournaments/index" options={{ title: 'Turniere' }} />
+          <Stack.Screen name="tournaments/new" options={{ title: 'Turnier erstellen' }} />
+          <Stack.Screen name="tournaments/[id]" options={{ title: 'Turnier' }} />
           <Stack.Screen name="reports/[id]" options={{ title: 'Fehlerbericht' }} />
         </Stack.Protected>
         <Stack.Protected guard={!user}>

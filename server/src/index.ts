@@ -8,6 +8,7 @@ import websocket from '@fastify/websocket';
 import Fastify from 'fastify';
 import { adminRoutes, updaterPoll } from './admin';
 import { authRoutes } from './auth';
+import { boardStatsRoutes } from './boardStats';
 import { boardRoutes, cleanupBoards, handleBoardSocket } from './boards';
 import { handleClientSocket } from './clientSocket';
 import { config } from './config';
@@ -17,6 +18,7 @@ import { HttpError } from './http';
 import { cleanupStaleMatches, matchRoutes, restoreActiveMatches, serverBusy } from './matches';
 import { statsRoutes } from './stats';
 import { leaderboardRoutes } from './leaderboard';
+import { tournamentRoutes } from './tournaments';
 import { reportLinkRoutes, reportRoutes } from './reports';
 import { voicePublicRoutes, voiceRoutes } from './voice';
 
@@ -63,9 +65,11 @@ app.get<{ Querystring: { updater?: string } }>('/api/health', async (req) => {
 
 await app.register(authRoutes);
 await app.register(boardRoutes);
+await app.register(boardStatsRoutes);
 await app.register(matchRoutes);
 await app.register(statsRoutes);
 await app.register(leaderboardRoutes);
+await app.register(tournamentRoutes);
 await app.register(friendRoutes);
 await app.register(adminRoutes);
 await app.register(reportRoutes);

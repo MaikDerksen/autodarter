@@ -10,6 +10,8 @@ import { Badge, Button, Card, ErrorText, Field, H2, Loading, P, Row, Screen, Seg
 import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { boardBadge } from '@/lib/boardState';
+import { BoardRingsCard } from '@/components/BoardRingsCard';
+import { BoardStatsCard } from '@/components/BoardStatsCard';
 import { confirm } from '@/lib/confirm';
 import { useFriends } from '@/lib/friends';
 import { useBoardLive, type Frame } from '@/lib/live';
@@ -427,6 +429,10 @@ export default function BoardScreen() {
             </View>
           </Row>
         </Card>
+
+        <BoardStatsCard boardId={board.id} />
+
+        <BoardRingsCard board={board} />
 
         <Card>
           <H2>Erkennungs-Einstellungen</H2>

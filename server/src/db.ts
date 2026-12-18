@@ -127,6 +127,53 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (report_id, name)
   );
   `,
+  `
+  -- call before a turn ("{name}, you require {points}"), per user; undo counter for the board statistics
+  ALTER TABLE users ADD COLUMN require_call TEXT;
+  ALTER TABLE users ADD COLUMN require_call_on BOOLEAN NOT NULL DEFAULT true;
+  ALTER TABLE matches ADD COLUMN undos INT NOT NULL DEFAULT 0;
+  CREATE INDEX bug_reports_board_idx ON bug_reports(board_id);
+  `,
+  `
+  -- tournaments: knock-out over a longer period, one row per bracket match
+  CREATE TABLE tournaments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    settings JSONB NOT NULL,
+    starts_at TIMESTAMPTZ NOT NULL,
+    ends_at TIMESTAMPTZ NOT NULL,
+    status TEXT NOT NULL DEFAULT 'running',
+    winner_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE TABLE tournament_players (
+    tournament_id UUID NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    seed INT NOT NULL,
+    PRIMARY KEY (tournament_id, user_id)
+  );
+  CREATE INDEX tournament_players_user_idx ON tournament_players(user_id);
+  CREATE TABLE tournament_matches (
+    tournament_id UUID NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
+    round INT NOT NULL,
+    slot INT NOT NULL,
+    player_a UUID REFERENCES users(id) ON DELETE SET NULL,
+    player_b UUID REFERENCES users(id) ON DELETE SET NULL,
+    winner UUID REFERENCES users(id) ON DELETE SET NULL,
+    decided TEXT,
+    match_id UUID REFERENCES matches(id) ON DELETE SET NULL,
+    deadline TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (tournament_id, round, slot)
+  );
+  ALTER TABLE matches ADD COLUMN tournament_id UUID REFERENCES tournaments(id) ON DELETE SET NULL;
+  ALTER TABLE matches ADD COLUMN tournament_round INT;
+  ALTER TABLE matches ADD COLUMN tournament_slot INT;
+  `,
+  `
+  -- caller settings per user (e.g. announce the next Around the Clock target, only darts that count)
+  ALTER TABLE users ADD COLUMN caller_prefs JSONB NOT NULL DEFAULT '{}';
+  `,
 ];
 
 async function waitForDb(): Promise<void> {

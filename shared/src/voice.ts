@@ -27,7 +27,31 @@ export const VOICE_CALLS: VoiceKeyDef[] = [
   { key: 'game_shot_match', label: 'Game shot and the match', say: 'Game shot, and the match!', group: 'calls' },
   { key: 'big_fish', label: 'Big Fish (170er Checkout)', say: 'Big Fish!', group: 'calls' },
   { key: 'bust', label: 'Bust', say: 'Bust', group: 'calls' },
+  { key: 'you_require', label: 'You require (vor der Restpunktzahl)', say: 'you require', group: 'calls' },
 ];
+
+/**
+ * Call at the start of a turn when the player can check out (x01): "{name}, you require {points}".
+ * Everybody can change the text in the profile. A pack with a "you_require" recording speaks that
+ * part itself; name and number come from the standard voice.
+ */
+export const REQUIRE_CALL_DEFAULT = '{name}, you require {points}';
+
+/** What the caller says in Cricket and Around the Clock (per user, can be switched off if it distracts). */
+export interface CallerPrefs {
+  /** Around the Clock: the next target when a player is up and after every hit ("Max, 5" … "next 7") */
+  atcNext: boolean;
+  /** Cricket and Around the Clock: only darts that count (misses and dead numbers stay silent) */
+  onlyScoring: boolean;
+}
+
+export const CALLER_DEFAULTS: CallerPrefs = { atcNext: true, onlyScoring: true };
+export const REQUIRE_CALL_MAX = 120;
+
+/** The template with name and points filled in (for the standard voice). */
+export function requireCallText(template: string | null | undefined, name: string, points: number): string {
+  return (template?.trim() || REQUIRE_CALL_DEFAULT).replace(/\{name\}/g, name).replace(/\{points\}/g, String(points));
+}
 
 /** Turn totals worth recording first. */
 export const VOICE_SCORE_SUGGESTIONS = [180, 171, 140, 135, 125, 121, 100, 95, 85, 81, 60, 45, 41, 26, 0];

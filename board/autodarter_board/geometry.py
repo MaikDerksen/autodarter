@@ -36,21 +36,34 @@ CALIBRATION_POINTS: list[tuple[float, float]] = [
 CALIBRATION_LABELS = ["20 | 1", "6 | 10", "3 | 19", "11 | 14", "Bull"]
 
 
-def score(x: float, y: float) -> tuple[int, int]:
-    """Return (number, multiplier); number 25 = bull, (0, 0) = miss."""
+def valid_rings(rings) -> bool:
+    """Plausible measured ring radii (same limits as the app / server)."""
+    try:
+        ti, to, di, do = (float(rings[k]) for k in ("tripleInner", "tripleOuter", "doubleInner", "doubleOuter"))
+    except (TypeError, KeyError, ValueError):
+        return False
+    return 88 <= ti <= 104 and 100 <= to <= 115 and 145 <= di <= 168 and 160 <= do <= 180 and ti < to - 4 and to < di - 20 and di < do - 4
+
+
+def score(x: float, y: float, rings: dict | None = None) -> tuple[int, int]:
+    """Return (number, multiplier); number 25 = bull, (0, 0) = miss. rings: measured radii of this board."""
+    if valid_rings(rings):
+        ti, to, di, do = (float(rings[k]) for k in ("tripleInner", "tripleOuter", "doubleInner", "doubleOuter"))
+    else:
+        ti, to, di, do = TRIPLE_INNER, TRIPLE_OUTER, DOUBLE_INNER, DOUBLE_OUTER
     r = math.hypot(x, y)
     if r <= DOUBLE_BULL:
         return 25, 2
     if r <= BULL:
         return 25, 1
-    if r > DOUBLE_OUTER:
+    if r > do:
         return 0, 0
     angle = math.degrees(math.atan2(y, x))
     idx = int(((90 - angle + 9) % 360) // 18) % 20
     number = SECTORS[idx]
-    if TRIPLE_INNER <= r <= TRIPLE_OUTER:
+    if ti <= r <= to:
         return number, 3
-    if r >= DOUBLE_INNER:
+    if r >= di:
         return number, 2
     return number, 1
 

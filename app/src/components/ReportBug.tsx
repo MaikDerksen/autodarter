@@ -2,31 +2,52 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { segmentLabel, type BugReportKind, type MatchState, type Segment } from '@shared';
+import { segmentLabel, type BugReportKind, type MatchState, type Segment, type TurnView } from '@shared';
 import { api, errorMessage } from '@/lib/api';
 import { colors, radius } from '@/lib/theme';
 import { Keypad } from './Keypad';
 import { Button, ErrorText } from './ui';
 
-interface Candidate {
-  eventIndex: number;
-  label: string;
-  dart: number;
-  player: string;
+interface Slot {
+  /** the dart in this slot (null = no dart there: thrown but not detected) */
+  eventIndex: number | null;
+  label: string | null;
+  seg: Segment | null;
 }
 
-type Choice = number | 'missed';
+interface TurnChoice {
+  key: 'now' | 'before';
+  title: string;
+  player: string;
+  slots: Slot[];
+  /** the running turn: a missing dart can still be added */
+  live: boolean;
+}
 
 const sameSeg = (a: Segment, b: Segment) => a.number === b.number && a.multiplier === b.multiplier;
 
-/** Darts of the last two turns, newest first (the running turn is not in legs[].turns yet). */
-function candidates(state: MatchState): Candidate[] {
-  const done = state.legs.flatMap((l) => l.turns);
-  const turns = (state.turn.complete ? done : [...done, state.turn]).filter((t) => t.darts.length > 0);
-  return turns
-    .slice(-2)
-    .flatMap((t) => t.darts.map((d, i) => ({ eventIndex: d.eventIndex, label: d.label, dart: i + 1, player: state.players[t.player]?.name ?? '?' })))
-    .reverse();
+function lastTurn(state: MatchState): TurnView | null {
+  for (let l = state.legs.length - 1; l >= 0; l--) {
+    const turns = state.legs[l].turns;
+    if (turns.length) return turns[turns.length - 1];
+  }
+  return null;
+}
+
+/** The running turn (3 slots) and the one before it - as they were when the dialog opened. */
+function turnChoices(state: MatchState): TurnChoice[] {
+  const toSlots = (t: TurnView): Slot[] =>
+    [0, 1, 2].map((i) => (t.darts[i] ? { eventIndex: t.darts[i].eventIndex, label: t.darts[i].label, seg: t.darts[i].seg } : { eventIndex: null, label: null, seg: null }));
+  const out: TurnChoice[] = [];
+  const now = state.turn;
+  if (!state.finished && !now.complete) {
+    out.push({ key: 'now', title: 'Aktuelle Aufnahme', player: state.players[now.player]?.name ?? '?', slots: toSlots(now), live: true });
+  }
+  const before = now.complete && now.darts.length ? now : lastTurn(state);
+  if (before && before.darts.length) {
+    out.push({ key: 'before', title: out.length ? 'Aufnahme davor' : 'Letzte Aufnahme', player: state.players[before.player]?.name ?? '?', slots: toSlots(before), live: false });
+  }
+  return out;
 }
 
 /**
@@ -49,9 +70,22 @@ export function ReportBug({
 }) {
   const insets = useSafeAreaInsets();
   const centred = useWindowDimensions().width >= 700;
-  // the darts as they were when the dialog opened (the game may go on meanwhile)
-  const [list] = useState<Candidate[]>(() => candidates(state));
-  const [choice, setChoice] = useState<Choice>(list[0]?.eventIndex ?? 'missed');
+  // the turns as they were when the dialog opened (the game may go on meanwhile)
+  const [turns] = useState<TurnChoice[]>(() => turnChoices(state));
+  // start where something is to report: the running turn once it has darts, otherwise the one before
+  const [turnKey, setTurnKey] = useState<'now' | 'before'>(() =>
+    turns.find((t) => t.slots.some((x) => x.eventIndex !== null))?.key ?? turns[0]?.key ?? 'now',
+  );
+  const turn = turns.find((t) => t.key === turnKey) ?? turns[0] ?? null;
+  const [slotNo, setSlotNo] = useState<number | null>(() => {
+    const t = turns.find((x) => x.key === turnKey) ?? turns[0];
+    if (!t) return null;
+    const last = t.slots.map((x) => x.eventIndex !== null).lastIndexOf(true);
+    return last >= 0 ? last : 0;
+  });
+  const slot = turn && slotNo !== null ? turn.slots[slotNo] : null;
+  /** dart index in the match, or "missed" for an empty slot (a dart that was not detected) */
+  const choice: number | 'missed' | null = slot ? (slot.eventIndex ?? 'missed') : null;
   /** undefined: not said yet, null: no dart at all */
   const [actual, setActual] = useState<Segment | null | undefined>(undefined);
   const [note, setNote] = useState('');
@@ -60,13 +94,15 @@ export function ReportBug({
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ images: number; boardError: string | null; fixed: string | null } | null>(null);
 
-  const picked = typeof choice === 'number' ? list.find((c) => c.eventIndex === choice) ?? null : null;
+  const picked = typeof choice === 'number' ? { eventIndex: choice } : null;
   const kind: BugReportKind | null = useMemo(() => {
+    if (choice === null) return null;
     if (choice === 'missed') return 'missed';
     if (actual === null) return 'phantom';
+    if (actual && slot?.seg && sameSeg(actual, slot.seg)) return note.trim() ? 'other' : null; // nothing wrong with that one
     if (actual) return 'wrong';
     return note.trim() ? 'other' : null;
-  }, [choice, actual, note]);
+  }, [choice, actual, note, slot]);
 
   // what can be put right in the game at once
   const lastEvent = state.eventCount - 1;
@@ -76,7 +112,7 @@ export function ReportBug({
         ? `Im Spiel auf ${segmentLabel(actual)} korrigieren`
         : kind === 'phantom' && picked && picked.eventIndex === lastEvent
           ? 'Wurf aus dem Spiel entfernen (Rückgängig)'
-          : kind === 'missed' && actual && !state.awaitingNext
+          : kind === 'missed' && actual && turn?.live && !state.awaitingNext
             ? `${segmentLabel(actual)} im Spiel nachtragen`
             : null
       : null;
@@ -158,25 +194,62 @@ export function ReportBug({
               </View>
             ) : (
               <>
-                <Text style={s.section}>Welcher Dart?</Text>
-                <View style={s.chips}>
-                  {list.map((c) => (
-                    <Chip
-                      key={c.eventIndex}
-                      active={choice === c.eventIndex}
-                      onPress={() => setChoice(c.eventIndex)}
-                      label={`${c.label}`}
-                      sub={`${c.player} · Dart ${c.dart}`}
-                    />
-                  ))}
-                  <Chip active={choice === 'missed'} onPress={() => setChoice('missed')} label="Nicht erkannt" sub="Dart fehlt ganz" icon="eye-off" />
-                </View>
+                <Text style={s.section}>Welcher Dart stimmt nicht?</Text>
+                {turns.length > 1 ? (
+                  <View style={s.chips}>
+                    {turns.map((t) => (
+                      <Chip
+                        key={t.key}
+                        active={turnKey === t.key}
+                        onPress={() => {
+                          setTurnKey(t.key);
+                          setSlotNo(null);
+                          setActual(undefined);
+                        }}
+                        label={t.title}
+                        sub={t.player}
+                      />
+                    ))}
+                  </View>
+                ) : turn ? (
+                  <Text style={s.hint}>
+                    {turn.title} von {turn.player}
+                  </Text>
+                ) : null}
+                {turn ? (
+                  <View style={s.slots}>
+                    {turn.slots.map((x, i) => {
+                      const active = slotNo === i;
+                      const empty = x.eventIndex === null;
+                      const canPick = !empty || turn.live;
+                      return (
+                        <Pressable
+                          key={i}
+                          disabled={!canPick}
+                          onPress={() => {
+                            setSlotNo(i);
+                            setActual(undefined);
+                          }}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected: active, disabled: !canPick }}
+                          style={[s.slot, active && s.slotActive, !canPick && { opacity: 0.35 }]}
+                        >
+                          <Text style={s.slotNo}>Dart {i + 1}</Text>
+                          <Text style={[s.slotLabel, empty && { color: colors.faint }]}>{empty ? '–' : x.label}</Text>
+                          <Text style={s.slotSub}>{empty ? (turn.live ? 'nicht erkannt?' : 'nicht geworfen') : 'erkannt'}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ) : (
+                  <Text style={s.hint}>In diesem Spiel gibt es noch keinen Wurf.</Text>
+                )}
 
                 <Text style={s.section}>
-                  {choice === 'missed' ? 'Was hat er getroffen?' : 'Was war es wirklich?'}
+                  {choice === 'missed' ? `Dart ${(slotNo ?? 0) + 1}: was wurde getroffen?` : slotNo !== null ? `Dart ${slotNo + 1}: was war es wirklich?` : 'Was war es wirklich?'}
                   {actual !== undefined ? <Text style={s.picked}>  {actual === null ? 'kein Dart geworfen' : segmentLabel(actual)}</Text> : null}
                 </Text>
-                {choice !== 'missed' ? (
+                {choice !== 'missed' && choice !== null ? (
                   <View style={s.chips}>
                     <Chip
                       active={actual === null}
@@ -262,6 +335,21 @@ const s = StyleSheet.create({
   section: { color: colors.muted, fontWeight: '700', fontSize: 13, textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 4 },
   picked: { color: colors.accent, textTransform: 'none', letterSpacing: 0, fontSize: 15, fontWeight: '800' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  slots: { flexDirection: 'row', gap: 8 },
+  slot: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderRadius: radius.md,
+    borderWidth: 2,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceAlt,
+    gap: 2,
+  },
+  slotActive: { borderColor: colors.warning, backgroundColor: colors.bg },
+  slotNo: { color: colors.faint, fontSize: 12, fontWeight: '700' },
+  slotLabel: { color: colors.text, fontSize: 24, fontWeight: '900' },
+  slotSub: { color: colors.faint, fontSize: 11 },
   chip: {
     paddingHorizontal: 12,
     paddingVertical: 7,

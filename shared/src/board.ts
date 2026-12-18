@@ -20,6 +20,39 @@ export const BOARD = {
   boardRadius: 225.5,
 } as const;
 
+/**
+ * Ring radii of a real board (mm, measured to the middle of the wires). Many boards are not built to the
+ * standard: wider double / treble rings are common (e.g. 96 to 107 mm instead of 99 to 107 mm).
+ */
+export interface BoardRings {
+  tripleInner: number;
+  tripleOuter: number;
+  doubleInner: number;
+  doubleOuter: number;
+}
+
+export const STANDARD_RINGS: BoardRings = {
+  tripleInner: BOARD.tripleInner,
+  tripleOuter: BOARD.tripleOuter,
+  doubleInner: BOARD.doubleInner,
+  doubleOuter: BOARD.doubleOuter,
+};
+
+/** Plausible ring radii (else the standard ones are used). */
+export function validRings(r: Partial<BoardRings> | null | undefined): r is BoardRings {
+  if (!r) return false;
+  const ok = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+  return (
+    ok(r.tripleInner, 88, 104) &&
+    ok(r.tripleOuter, 100, 115) &&
+    ok(r.doubleInner, 145, 168) &&
+    ok(r.doubleOuter, 160, 180) &&
+    r.tripleInner! < r.tripleOuter! - 4 &&
+    r.tripleOuter! < r.doubleInner! - 20 &&
+    r.doubleInner! < r.doubleOuter! - 4
+  );
+}
+
 export type Multiplier = 0 | 1 | 2 | 3;
 
 /** number: 1..20, 25 for the bull, 0 for a miss. */
@@ -80,18 +113,19 @@ export function sectorAngle(sectorNumber: number): number {
   return 90 - idx * 18;
 }
 
-/** Score a position on the board. */
-export function scoreFromCoords(x: number, y: number): Segment {
+/** Score a position on the board (rings: the measured ones of this board, else the standard). */
+export function scoreFromCoords(x: number, y: number, rings?: BoardRings | null): Segment {
+  const g = validRings(rings) ? rings : STANDARD_RINGS;
   const r = Math.hypot(x, y);
   if (r <= BOARD.doubleBullRadius) return { number: 25, multiplier: 2 };
   if (r <= BOARD.bullRadius) return { number: 25, multiplier: 1 };
-  if (r > BOARD.doubleOuter) return MISS;
+  if (r > g.doubleOuter) return MISS;
   const angle = (Math.atan2(y, x) * 180) / Math.PI;
   const idx = Math.floor((((90 - angle + 9) % 360) + 360) % 360 / 18) % 20;
   const number = SECTORS[idx];
   let multiplier: Multiplier = 1;
-  if (r >= BOARD.tripleInner && r <= BOARD.tripleOuter) multiplier = 3;
-  else if (r >= BOARD.doubleInner) multiplier = 2;
+  if (r >= g.tripleInner && r <= g.tripleOuter) multiplier = 3;
+  else if (r >= g.doubleInner) multiplier = 2;
   return { number, multiplier };
 }
 

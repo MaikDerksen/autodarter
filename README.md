@@ -57,19 +57,25 @@ Selbst gehostete, quelloffene Alternative zu Autodarts: automatische Dart-Erkenn
     - Trifft ein Dart das Board und fällt sofort herunter, meldet das Board einen **Miss** („Abpraller“). Schatten zählen dafür seit 0.4.2 nicht mehr, dünne Schatten- und Lichtstreifen seit 0.4.3. Das lässt sich unter *Erkennungs-Einstellungen → Abpraller als Miss* abschalten, falls Bewegungen direkt vor dem Board fälschlich als Abpraller gezählt werden. Ein Dart, der das Board ganz verfehlt, ist für die Kameras oft unsichtbar – den bitte als Miss eintippen.
 - **Spielmodi**:
   - **X01** (301/501): Straight-, Double- oder Master-In und -Out, Bust-Regel, Legs („First to N“), Checkout-Vorschläge
-  - **Cricket**: Standard oder Cut-Throat, Rundenlimit
-  - **Around the Clock**: 1 bis 20, optional zum Schluss das Bull. Varianten: ganze Zahl, nur Doubles oder nur Triples; auf Wunsch springen Double/Triple 2/3 Zahlen weiter
+  - **Cricket**: Standard oder Cut-Throat, Rundenlimit, die Zahlen frei wählbar (Standard 20 bis 15 und Bull)
+  - **Around the Clock**: 1 bis 20, zum Schluss das Bull. Varianten: ganze Zahl, nur Doubles oder nur Triples; Double/Triple springen 2/3 Zahlen weiter (Standard: an)
 - **Spielen**:
   - Bis zu 8 Spieler (du, Freunde mit Konto und Gäste), mit oder ohne Board
+  - Die Reihenfolge wird beim Start ausgelost (abschaltbar: dann wie in der Liste)
+  - **Kaffeepause**: Ein Spieler wird übersprungen, bis er zurück ist. **Rauswerfen** (ab drei Spielern): Wer gehen muss, verlässt das Spiel, die anderen spielen weiter – das Spiel zählt für ihn als verloren.
   - Ein freies Board, das online ist, wird automatisch ausgewählt. Manuelle Eingabe nur, wenn keins da ist oder du sie wählst.
   - Manuelle Eingabe per Klick aufs Dartboard oder per Tastatur
   - Cricket: Nur die Zahlen, die noch im Spiel sind, sind auf dem Board grün hinterlegt und umrahmt. Alles andere ist ausgegraut.
   - Ohne Board bleibt die fertige Aufnahme mit allen drei Darts kurz stehen (ca. 2 s), dann ist automatisch der nächste Spieler dran.
-  - Einzelnen Wurf korrigieren, Rückgängig, Weiter, Revanche, Spiel abbrechen
-  - Ansage im Browser und in der iOS-/Android-App: X01 sagt die Punkte der Aufnahme an („One hundred and eighty“), Cricket und Around the Clock jeden Dart („Triple 20“, „Bullseye“)
+  - Einzelnen Wurf korrigieren (Dart antippen, richtiges Feld wählen), Rückgängig, Weiter, Revanche, Spiel abbrechen. Korrigierst du einen Dart, den das Board erkannt hat, geht das automatisch als Fehlerbericht mit Kamerabildern ein.
+  - Ansage im Browser und in der iOS-/Android-App: X01 sagt die Punkte der Aufnahme an („One hundred and eighty“), Cricket und Around the Clock jeden Dart, der zählt („Triple 20“, „Bullseye“) – daneben oder auf eine geschlossene Zahl bleibt still (unter Stimmen auf „Jeder Dart“ umstellbar)
+  - Around the Clock sagt das nächste Ziel an: wer dran ist („Max, 5“) und nach jedem Treffer das neue („next 7“). Unter Stimmen abschaltbar.
   - **Eigene Stimmen** (Profil → Stimmen verwalten): Jeder kann Ansagen selbst einsprechen – nur die, auf die er Lust hat, z. B. 180, Big Fish (170er Checkout) oder Triple 20. Alles andere sagt die Standardstimme. Pakete lassen sich mit Freunden teilen.
     - Statt aufzunehmen kann man im Browser auch eine Audiodatei hochladen (z. B. ein Meme als MP3) und auf der Wellenform die passenden Sekunden auswählen (max. 10 s).
-    - Beim Spielstart: „Jeder mit eigener Stimme“ (jeder Freund mit Konto hört seine Stimme aus dem Profil, Gäste die des Erstellers) oder „Alle mit meiner Stimme“. Unter jedem Namen lässt sich die Stimme auch einzeln festlegen.
+    - Beim Spielstart: „Jeder mit eigener Stimme“ (jeder Freund mit Konto hört seine Stimme aus dem Profil, Gäste die des Erstellers) oder „Alle mit meiner Stimme“. Unter jedem Namen lässt sich die Stimme auch einzeln festlegen. Die Regeln stehen in der App unter Stimmen → „Wer spricht wann?“.
+    - Eine Aufnahme lässt sich „für andere übernehmen“, z. B. ein Bust-Sound auch für „No score“ oder ein Triple-Jingle für alle Triples.
+    - **Ansage vor dem Wurf** (X01): Kann der Spieler, der dran ist, auschecken, sagt die App „Max, you require 121“. Der Text ist unter Stimmen einstellbar; ein Paket mit Aufnahme „You require“ spricht diesen Teil selbst.
+    - Das **Ansagen-Protokoll** im Spiel zeigt jede Ansage: Aufnahme, Standardstimme, Ersatz oder Fehler – und warum.
   - **Remote spielen**: Standard ist, dass alle am Board des Spiels werfen. Ein Mitspieler kann im Spiel unter „Remote spielen“ stattdessen sein eigenes Board wählen (z. B. zu Hause). Gezählt wird immer das Board des Spielers, der gerade dran ist.
 - **Statistik** mit Diagrammen und Vergleich mit Freunden (Zeitraum 7/30/90 Tage oder alles):
   - X01: Average-Verlauf, First-9, Punkteverteilung, Checkout-Quote und Trefferquote pro Double, 180er, 140+, 100+, höchster Checkout, bestes Leg
@@ -82,9 +88,12 @@ Selbst gehostete, quelloffene Alternative zu Autodarts: automatische Dart-Erkenn
   - Nur komplett gespielte Matches gegen andere Spieler mit Konto zählen; abgebrochene Spiele, Solo-Training und Spiele gegen Gäste ändern die Wertung nicht.
   - Einen Platz gibt es ab 5 gewerteten Matches, vorher steht man unter „Vorläufig“ – ein einziger Sieg mit 100 % Siegquote macht also noch keinen Platz 1.
   - Daneben zur Info: Ø 3-Dart-Average, MPR bzw. Trefferquote über alle fertigen Spiele (auch Training).
+- **Turniere**: K.-o.-Turnier mit Freunden über einen Zeitraum (1 Monat bis 1 Jahr). Setzliste ausgelost oder nach Rangliste, Freilose bei krummen Teilnehmerzahlen, eine Frist pro Runde. Jeder startet sein Turnierspiel, wann er will – nur dieses zählt, freie Spiele und Einwerfen nicht. Der Turnierbaum zeigt den Stand, der Veranstalter kann Ergebnisse von Hand setzen oder zurücksetzen und Fristen verlängern.
 - **Board-Verwaltung**: Start, Stopp, Reset, Kameras neu suchen, Erkennungsparameter einstellen, Erkennungstest ohne laufendes Spiel
+  - **Statistik pro Board**: geworfene Darts (gesamt und pro Spieler), Erkennungsquote, wie oft korrigiert, zurückgenommen oder als Fehler gemeldet wurde
+  - **Ringe vermessen**: Viele Boards haben breitere Double- und Triple-Ringe als die Norm (z. B. Triple ab 96 statt 99 mm). Das Board vermisst sie in den Kamerabildern; mit den gemessenen Ringen werden Doubles und Triples richtig gewertet.
 - **Fehler melden** (Käfer-Knopf im Spiel neben „Weiter“, auf dem Handy oben in der Leiste):
-  - Dart der letzten beiden Aufnahmen antippen (oder „Nicht erkannt“) und sagen, was es wirklich war, auch „Kein Dart geworfen“.
+  - Dart 1, 2 oder 3 der aktuellen Aufnahme antippen (ein leerer Platz = nicht erkannt) und sagen, was es wirklich war, auch „Kein Dart geworfen“. Die Aufnahme davor lässt sich ebenfalls wählen.
   - Auf Wunsch wird der Wurf gleich im Spiel korrigiert, nachgetragen oder entfernt.
   - Das Board schickt die Kamerabilder dieses Wurfs mit, verlustfrei, damit die Erkennung später genau nachgestellt werden kann. Pro Kamera kommen drei Bilder: vorher, während der Bewegung und nachher. Dazu gehören das Live-Bild und die Daten der Erkennung.
   - Bei „Nicht erkannt“ kommen zusätzlich die letzten Änderungen mit, die das Board nicht als Dart gewertet hat.

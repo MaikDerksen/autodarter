@@ -36,12 +36,18 @@ class Settings:
     settleFrames: int = 3
     # official rule: a dart that bounces out (hits the board and drops) counts as thrown, without score
     bounceOut: int = 1
+    # measured ring radii of this board (None = standard); many boards have wider double / treble rings
+    rings: dict | None = None
 
     def update(self, data: dict) -> None:
         for key, value in data.items():
             if not hasattr(self, key):
                 continue
-            if key == "resolution":
+            if key == "rings":
+                from .geometry import valid_rings
+
+                self.rings = {k: round(float(value[k]), 2) for k in ("tripleInner", "tripleOuter", "doubleInner", "doubleOuter")} if valid_rings(value) else None
+            elif key == "resolution":
                 if isinstance(value, (list, tuple)) and len(value) == 2:
                     self.resolution = [int(value[0]), int(value[1])]
             else:

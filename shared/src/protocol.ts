@@ -2,7 +2,7 @@
  * Wire protocol between board client (Raspberry Pi), server and web/app clients.
  * The Python board client mirrors these shapes in board/autodarter_board/protocol.py.
  */
-import type { Point, Segment } from './board';
+import type { BoardRings, Point, Segment } from './board';
 import type { DartOut, MatchSettings, MatchState, PlayerInfo } from './match';
 import type { MatchVoice, VoiceMode } from './voice';
 
@@ -55,6 +55,20 @@ export interface BoardSettings {
   settleFrames: number;
   /** 1 = a dart that hits the board and drops right away is reported as a bounce-out (MISS). */
   bounceOut?: number;
+  /** measured ring radii of this board (null = standard) */
+  rings?: BoardRings | null;
+}
+
+/** Result of measuring the rings in the camera images (a proposal - saved only when the user confirms). */
+export interface RingMeasurement {
+  ok: boolean;
+  /** median over the cameras (mm) */
+  rings: BoardRings | null;
+  /** per ring: largest difference between the cameras (mm) */
+  spread: Partial<Record<keyof BoardRings, number>>;
+  /** per camera index */
+  perCamera: Record<string, Partial<BoardRings>>;
+  message: string;
 }
 
 export interface BoardStatus {
@@ -117,6 +131,7 @@ export type BoardToServer =
   | { type: 'frame'; camera: number; data: string; width: number; height: number; view?: StreamView }
   | { type: 'snapshot'; requestId: string; camera: number; data: string | null; width: number; height: number }
   | { type: 'auto_calibration'; requestId: string; camera: number; result: AutoCalibration }
+  | { type: 'rings'; requestId: string; result: RingMeasurement }
   | { type: 'calibration'; calibration: Record<string, CameraCalibration | null> }
   | { type: 'settings'; settings: BoardSettings }
   /** bug report: one image (base64) per message, then report_done with the detector data */
@@ -153,6 +168,8 @@ export type ServerToBoard =
   /** find the board in the camera image; prior = rough/old points, hint20 = tap on the 20 */
   | { type: 'auto_calibrate'; requestId: string; camera: number; prior?: Point[] | null; hint20?: Point | null }
   | { type: 'set_calibration'; camera: number; calibration: CameraCalibration | null }
+  /** measure the double / treble rings in the images of the empty board */
+  | { type: 'measure_rings'; requestId: string }
   | { type: 'command'; action: BoardCommand }
   | { type: 'set_settings'; settings: Partial<BoardSettings> }
   /** bug report: camera images of these detections (board dart ids) and of the last `discarded` changes that were no dart */
@@ -185,6 +202,8 @@ export interface MatchSummary {
   voiceMode?: VoiceMode;
   /** Voice per player (index = player), resolved by the server. Missing = use `voice`. */
   voices?: (MatchVoice | null)[];
+  /** a tournament match (bracket position) */
+  tournament?: { id: string; round: number; slot: number } | null;
 }
 
 /** A running match of a friend (shown as a suggestion, you can watch or join). */
@@ -293,6 +312,42 @@ export interface BugReportDetail extends BugReportSummary {
   files: BugReportFile[];
   /** short-lived token for the image and download links (?t=…) */
   fileToken: string;
+}
+
+// ---------------------------------------------------------------- board statistics
+
+export interface BoardStatsPlayer {
+  /** user id, or "guest:<name>" */
+  key: string;
+  name: string;
+  darts: number;
+  /** detected by the board (incl. the ones corrected later) */
+  detected: number;
+  corrected: number;
+  /** typed in by hand */
+  manual: number;
+  /** x01 3-dart average on this board (null: fewer than 9 x01 darts) */
+  average: number | null;
+}
+
+export interface BoardStats {
+  /** period in days, 0 = everything */
+  days: number;
+  matches: number;
+  darts: number;
+  detected: number;
+  manual: number;
+  corrected: number;
+  bounceOuts: number;
+  fallOuts: number;
+  undos: number;
+  /** share of detected darts nobody had to correct, % */
+  accuracy: number | null;
+  /** corrections + undos per 100 darts */
+  interventions: number | null;
+  reports: { total: number; wrong: number; phantom: number; missed: number; other: number };
+  players: BoardStatsPlayer[];
+  recentReports: { id: string; createdAt: string; kind: BugReportKind; detected: Segment | null; actual: Segment | null }[];
 }
 
 export type ServerToClient =

@@ -13,6 +13,11 @@ export interface User {
   isAdmin?: boolean;
   /** voice pack used for the matches I create */
   voicePackId?: string | null;
+  /** text of the call before a turn ("{name}, you require {points}"), null = standard */
+  requireCall?: string | null;
+  requireCallOn?: boolean;
+  /** Cricket / Around the Clock calls */
+  caller?: { atcNext: boolean; onlyScoring: boolean };
 }
 
 interface AuthState {

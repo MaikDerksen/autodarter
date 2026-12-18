@@ -1,7 +1,7 @@
 import { memo, useMemo } from 'react';
 import { View, type GestureResponderEvent } from 'react-native';
 import Svg, { Circle, ClipPath, Defs, G, Image as SvgImage, Path, Text as SvgText } from 'react-native-svg';
-import { BOARD, BOARD_VIEW, SECTORS, scoreFromCoords, type Segment } from '@shared';
+import { BOARD, BOARD_VIEW, SECTORS, STANDARD_RINGS, scoreFromCoords, validRings, type BoardRings, type Segment } from '@shared';
 import { colors } from '@/lib/theme';
 
 export interface BoardHit {
@@ -32,7 +32,8 @@ function wedge(r1: number, r2: number, a1: number, a2: number): string {
   return `M${x1} ${y1}A${r2} ${r2} 0 0 1 ${x2} ${y2}L${x3} ${y3}A${r1} ${r1} 0 0 0 ${x4} ${y4}Z`;
 }
 
-const BoardGraphic = memo(function BoardGraphic({ targets }: { targets?: Set<number> }) {
+const BoardGraphic = memo(function BoardGraphic({ targets, rings }: { targets?: Set<number>; rings?: BoardRings | null }) {
+  const g = validRings(rings) ? rings : STANDARD_RINGS;
   const sectors = useMemo(
     () =>
       SECTORS.map((num, i) => {
@@ -59,15 +60,15 @@ const BoardGraphic = memo(function BoardGraphic({ targets }: { targets?: Set<num
       <Circle r={BOARD.boardRadius} fill="#0d0e10" />
       {sectors.map((s) => (
         <G key={s.num}>
-          <Path d={wedge(BOARD.bullRadius, BOARD.tripleInner, s.a1, s.a2)} fill={s.single} />
-          <Path d={wedge(BOARD.tripleInner, BOARD.tripleOuter, s.a1, s.a2)} fill={s.ring} />
-          <Path d={wedge(BOARD.tripleOuter, BOARD.doubleInner, s.a1, s.a2)} fill={s.single} />
-          <Path d={wedge(BOARD.doubleInner, BOARD.doubleOuter, s.a1, s.a2)} fill={s.ring} />
+          <Path d={wedge(BOARD.bullRadius, g.tripleInner, s.a1, s.a2)} fill={s.single} />
+          <Path d={wedge(g.tripleInner, g.tripleOuter, s.a1, s.a2)} fill={s.ring} />
+          <Path d={wedge(g.tripleOuter, g.doubleInner, s.a1, s.a2)} fill={s.single} />
+          <Path d={wedge(g.doubleInner, g.doubleOuter, s.a1, s.a2)} fill={s.ring} />
         </G>
       ))}
       <Circle r={BOARD.bullRadius} fill={bullOff ? OFF.ring : colors.boardGreen} />
       <Circle r={BOARD.doubleBullRadius} fill={bullOff ? OFF.single[1] : colors.boardRed} />
-      {[BOARD.doubleOuter, BOARD.doubleInner, BOARD.tripleOuter, BOARD.tripleInner, BOARD.bullRadius].map((r) => (
+      {[g.doubleOuter, g.doubleInner, g.tripleOuter, g.tripleInner, BOARD.bullRadius].map((r) => (
         <Circle key={r} r={r} fill="none" stroke={colors.wire} strokeWidth={0.6} opacity={targets ? 0.35 : 0.6} />
       ))}
       {/* cricket: frame the numbers that are still in play so that every field of them reads as "active" */}
@@ -76,7 +77,7 @@ const BoardGraphic = memo(function BoardGraphic({ targets }: { targets?: Set<num
         .map((s) => (
           <Path
             key={`t${s.num}`}
-            d={wedge(BOARD.bullRadius, BOARD.doubleOuter, s.a1, s.a2)}
+            d={wedge(BOARD.bullRadius, g.doubleOuter, s.a1, s.a2)}
             fill="none"
             stroke={colors.accent}
             strokeWidth={2.4}
@@ -109,6 +110,7 @@ const BoardGraphic = memo(function BoardGraphic({ targets }: { targets?: Set<num
  * targets: numbers that count in the current game (cricket) – all others are greyed out.
  * image: frontal camera view (same coordinates) shown instead of the drawn board.
  * ring: colour of the glowing status ring (board ready / pull darts / stopped).
+ * rings: measured ring radii of the real board (wider double / treble rings), null = standard.
  */
 export function Dartboard({
   size,
@@ -117,6 +119,7 @@ export function Dartboard({
   targets,
   image,
   ring,
+  rings,
 }: {
   size: number;
   hits?: BoardHit[];
@@ -124,6 +127,7 @@ export function Dartboard({
   targets?: number[];
   image?: string | null;
   ring?: string | null;
+  rings?: BoardRings | null;
 }) {
   const targetSet = useMemo(() => (targets ? new Set(targets) : undefined), [targets]);
 
@@ -135,7 +139,7 @@ export function Dartboard({
     if (!Number.isFinite(locationX) || !Number.isFinite(locationY)) return;
     const x = (locationX / size) * (2 * VIEW) - VIEW;
     const y = -((locationY / size) * (2 * VIEW) - VIEW);
-    onSegment(scoreFromCoords(x, y), { x, y });
+    onSegment(scoreFromCoords(x, y, rings), { x, y });
   };
 
   return (
@@ -157,7 +161,7 @@ export function Dartboard({
             <SvgImage href={image} x={-VIEW} y={-VIEW} width={2 * VIEW} height={2 * VIEW} preserveAspectRatio="none" />
           </G>
         ) : (
-          <BoardGraphic targets={targetSet} />
+          <BoardGraphic targets={targetSet} rings={rings} />
         )}
         {ring ? <Circle r={VIEW - 2.5} fill="none" stroke={ring} strokeWidth={4} /> : null}
         {hits.map((h, i) => (

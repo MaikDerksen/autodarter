@@ -21,13 +21,15 @@ import {
 import { BoardTools } from '@/components/BoardTools';
 import { Dartboard, type BoardHit } from '@/components/Dartboard';
 import { Keypad } from '@/components/Keypad';
+import { PlayerControls } from '@/components/PlayerControls';
 import { ReportBug } from '@/components/ReportBug';
 import { AtcScoreboard, CricketScoreboard, X01Scoreboard } from '@/components/Scoreboards';
 import { Badge, Button, Card, ErrorText, H2, Loading, Row, Screen, Segmented, Stat } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 import { boardBadge } from '@/lib/boardState';
 import { useAuth } from '@/lib/auth';
-import { announce, callerAvailable, type Call } from '@/lib/caller';
+import { CallerLog } from '@/components/CallerLog';
+import { announce, callerAvailable, requireCalls, type Call } from '@/lib/caller';
 import { confirm } from '@/lib/confirm';
 import { useBoardLive, useMatchLive } from '@/lib/live';
 import { getItem, setItem } from '@/lib/storage';
@@ -131,6 +133,13 @@ export default function MatchScreen() {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  /** short confirmation in the info line (e.g. a correction that went into a bug report) */
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
   const [myBoards, setMyBoards] = useState<BoardSummary[] | null>(null);
   /** finished turn that is still shown for a moment after the switch to the next player */
   const [hold, setHold] = useState<TurnView | null>(null);
@@ -199,22 +208,46 @@ export default function MatchScreen() {
     setStatus(m.status);
   });
 
-  // caller: x01 announces every finished turn, cricket every single dart – each only once
+  // caller: x01 announces every finished turn, cricket / around the clock every dart that counts – each only once
+  const atcNext = user?.caller?.atcNext !== false;
+  const onlyScoring = user?.caller?.onlyScoring !== false;
   useEffect(() => {
     if (!state) return;
     const perDart = state.settings.mode !== 'x01';
-    const items: { key: string; call: Call | null; player: number }[] = [];
+    const items: { key: string; calls: Call[]; player: number }[] = [];
     for (const t of [previousTurn(state), state.turn]) {
       if (!t || !t.darts.length) continue;
       if (perDart) {
-        t.darts.forEach((d) => items.push({ key: `d${d.eventIndex}`, call: { key: dartKey(d.seg), text: dartSay(d.seg) }, player: t.player }));
+        // a miss next to the target or a number that is closed says nothing (setting "only darts that count")
+        t.darts.forEach((d) =>
+          items.push({ key: `d${d.eventIndex}`, calls: onlyScoring && !d.hit ? [] : [{ key: dartKey(d.seg), text: dartSay(d.seg) }], player: t.player }),
+        );
       }
       const wonLeg = t === state.turn && state.legFinished;
-      if (t.complete) items.push({ key: `t${t.darts[t.darts.length - 1].eventIndex}`, call: turnCall(state, t, wonLeg), player: t.player });
+      const call = t.complete ? turnCall(state, t, wonLeg) : null;
+      if (t.complete) items.push({ key: `t${t.darts[t.darts.length - 1].eventIndex}`, calls: call ? [call] : [], player: t.player });
+    }
+    // x01: the player who is up can check out -> "{name}, you require {points}" (text from the profile)
+    const up = state.currentPlayer;
+    if (state.settings.mode === 'x01' && !state.finished && !state.awaitingNext && !state.turn.darts.length && state.checkout && user?.requireCallOn !== false) {
+      const voice = match?.voices?.[up] ?? match?.voice;
+      items.push({ key: `r${state.eventCount - 1}`, calls: requireCalls(voice, user?.requireCall, state.players[up].name, state.remaining[up]), player: up });
+    }
+    // around the clock: what the player has to hit next - when it is their turn and after every hit
+    if (state.settings.mode === 'atc' && atcNext && !state.finished && !state.awaitingNext) {
+      const t = state.turn;
+      const target = atcTarget(state, t.player);
+      if (target !== null) {
+        const say = target === 25 ? 'Bull' : String(target);
+        const last = t.darts[t.darts.length - 1];
+        if (!last) items.push({ key: `a${state.eventCount - 1}`, calls: [{ text: `${state.players[t.player].name}, ${say}` }], player: t.player });
+        else if (last.hit && !t.complete) items.push({ key: `n${last.eventIndex}`, calls: [{ text: `next ${say}` }], player: t.player });
+      }
     }
     if (announced.current === null) {
-      announced.current = new Set(items.map((i) => i.key));
-      return;
+      // reopening a running match repeats nothing; a fresh match says who starts and what to hit
+      announced.current = new Set(state.eventCount === 0 ? [] : items.map((i) => i.key));
+      if (state.eventCount > 0) return;
     }
     // undo: forget what was taken back, so it is called again when it is thrown again
     for (const key of [...announced.current]) if (Number(key.slice(1)) >= state.eventCount) announced.current.delete(key);
@@ -222,9 +255,9 @@ export default function MatchScreen() {
       if (announced.current.has(it.key)) continue;
       announced.current.add(it.key);
       // every player is announced with their own voice (chosen when the match was created)
-      if (callerOn && it.call) announce(match?.voices?.[it.player] ?? match?.voice, it.call);
+      if (callerOn && it.calls.length) announce(match?.voices?.[it.player] ?? match?.voice, ...it.calls);
     }
-  }, [state, callerOn, match?.voice, match?.voices]);
+  }, [state, callerOn, match?.voice, match?.voices, user?.requireCall, user?.requireCallOn, atcNext, onlyScoring]);
 
   // somebody joined: reload the match (names, voices)
   const playerCount = state?.players.length ?? 0;
@@ -254,8 +287,19 @@ export default function MatchScreen() {
   const throwSegment = (seg: Segment) => {
     if (selected !== null) {
       const index = selected;
+      const dart = shownTurn?.darts.find((d) => d.eventIndex === index);
       setSelected(null);
-      return run(() => api(`/api/matches/${id}/events/${index}`, { method: 'PUT', body: { segment: seg } }));
+      return run(async () => {
+        const res = await api(`/api/matches/${id}/events/${index}`, { method: 'PUT', body: { segment: seg } });
+        // a dart the board detected wrong: the correction is a bug report as well (with the camera images)
+        const boardDart = dart && (dart.src === 'board' || dart.out);
+        if (boardDart && (dart.seg.number !== seg.number || dart.seg.multiplier !== seg.multiplier)) {
+          api('/api/reports', { body: { matchId: id, eventIndex: index, kind: 'wrong', actual: seg, note: 'Korrektur im Spiel' } })
+            .then(() => setNotice('Korrigiert und als Erkennungsfehler gemeldet (mit Kamerabildern).'))
+            .catch(() => setNotice('Korrigiert. Der Fehlerbericht ging nicht durch.'));
+        }
+        return res;
+      });
     }
     return run(() => api(`/api/matches/${id}/darts`, { body: { segment: seg } }));
   };
@@ -351,12 +395,21 @@ export default function MatchScreen() {
         </Text>
       </>
     );
+  } else if (notice) {
+    info = (
+      <>
+        <Ionicons name="checkmark-circle" size={16} color={colors.accent} />
+        <Text style={[s.infoText, { color: colors.accent }]} numberOfLines={1}>
+          {notice}
+        </Text>
+      </>
+    );
   } else if (selected !== null) {
     info = (
       <>
         <Ionicons name="create" size={16} color={colors.warning} />
         <Text style={[s.infoText, { color: colors.warning }]} numberOfLines={1}>
-          Korrektur: tippe das richtige Segment
+          Dart {(shownTurn?.darts.findIndex((d) => d.eventIndex === selected) ?? 0) + 1}: tippe, was es wirklich war
         </Text>
         <Button small variant="ghost" title="Abbrechen" onPress={() => setSelected(null)} />
       </>
@@ -432,7 +485,7 @@ export default function MatchScreen() {
   } else if (turnDarts.length > 0 && !state.finished) {
     info = (
       <Text style={[s.infoText, { color: colors.faint }]} numberOfLines={1}>
-        Falsch erkannt? Dart antippen und korrigieren.
+        Falsch erkannt? Dart antippen und richtiges Feld wählen.
       </Text>
     );
   }
@@ -445,7 +498,8 @@ export default function MatchScreen() {
             {state.finished ? 'Spiel beendet' : player.name}
           </Text>
           <Text style={s.turnSub}>
-            Leg {state.legs.length} · Runde {holding && state.currentPlayer <= turn.player ? Math.max(1, state.round - 1) : state.round}
+            Leg {state.legs.length} · Runde{' '}
+            {holding ? Math.max(1, state.legs[state.legs.length - 1].turns.filter((t) => t.player === turn.player).length) : state.round}
             {state.settings.mode === 'cricket' && state.settings.maxRounds ? ` / ${state.settings.maxRounds}` : ''}
             {turnBoardName ? ` · an ${turnBoardName}` : ''}
           </Text>
@@ -600,6 +654,7 @@ export default function MatchScreen() {
               targets={typeof view === 'number' ? undefined : targets}
               image={typeof view === 'number' ? (frontFrame?.uri ?? null) : null}
               ring={ring}
+              rings={board?.settings?.rings}
               onSegment={inputLocked ? undefined : (seg) => void throwSegment(seg)}
             />
           </View>
@@ -673,6 +728,21 @@ export default function MatchScreen() {
               <CricketScoreboard state={state} compact={!wide} />
             )}
             {turnPanel}
+            {status === 'running' && !state.finished && canControl && state.players.length > 1 ? (
+              <PlayerControls matchId={match.id} state={state} onState={applyState} />
+            ) : null}
+            {callerOn ? <CallerLog /> : null}
+            {match.tournament ? (
+              <Card style={{ gap: 6 }}>
+                <Pressable onPress={() => router.push(`/tournaments/${match.tournament!.id}`)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }} accessibilityRole="button">
+                  <Ionicons name="trophy" size={18} color={colors.warning} />
+                  <Text style={[s.infoText, { color: colors.text }]} numberOfLines={1}>
+                    Turnierspiel – das Ergebnis zählt im Turnierbaum
+                  </Text>
+                  <Ionicons name="chevron-forward" size={16} color={colors.muted} />
+                </Pressable>
+              </Card>
+            ) : null}
             {remotePanel}
           </View>
           <View style={{ flex: wide ? 0.9 : undefined, gap: 16 }}>{inputPanel}</View>

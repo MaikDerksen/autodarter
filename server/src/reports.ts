@@ -64,7 +64,7 @@ const createSchema = z.object({
 export async function reportRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('onRequest', authenticate);
 
-  app.post('/api/reports', { config: { rateLimit: { max: 30, timeWindow: '1 hour' } } }, async (req) => {
+  app.post('/api/reports', { config: { rateLimit: { max: 120, timeWindow: '1 hour' } } }, async (req) => {
     const user = userId(req);
     const body = parse(createSchema, req.body);
     const { row, state, boardOf } = await matchForReport(body.matchId, user);

@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { isValidSegment, MISS, parseSegment, scoreFromCoords, type Segment } from '@shared/board';
@@ -14,12 +15,13 @@ import {
 } from '@shared/match';
 import type { BoardActiveMatch, DetectedDart, FriendMatch, MatchStatus, MatchSummary, ServerToClient } from '@shared/protocol';
 import type { MatchVoice, VoiceMode } from '@shared/voice';
-import { boardEvents, canAccessBoard, publishBoardStatus, sendToBoard, setActiveMatchLookup } from './boards';
+import { boardEvents, boardRings, canAccessBoard, publishBoardStatus, sendToBoard, setActiveMatchLookup } from './boards';
 import { config } from './config';
 import { pool, query } from './db';
 import { areFriends, friendIds } from './friends';
 import { HttpError, authenticate, parse, userId } from './http';
 import { publishMatch, sendToUser } from './hub';
+import { checkTournamentStart, onTournamentMatch } from './tournaments';
 import { activePackOf, canUsePack, matchVoice, resolveVoices } from './voice';
 
 interface MatchRow {
@@ -35,6 +37,9 @@ interface MatchRow {
   finished_at: Date | null;
   voice_pack_id: string | null;
   voice_mode: VoiceMode;
+  tournament_id: string | null;
+  tournament_round: number | null;
+  tournament_slot: number | null;
 }
 
 interface LiveMatch {
@@ -117,6 +122,7 @@ function toSummary(row: MatchRow, voice: MatchVoice | null = null, voices?: (Mat
     voice,
     voiceMode: row.voice_mode ?? 'host',
     ...(voices ? { voices } : {}),
+    tournament: row.tournament_id ? { id: row.tournament_id, round: row.tournament_round ?? 0, slot: row.tournament_slot ?? 0 } : null,
   };
 }
 
@@ -136,6 +142,7 @@ function notifyFriends(owner: string): void {
  */
 function joinBlocked(m: LiveMatch): string | null {
   if (m.row.status !== 'running' || m.state.finished) return 'Das Spiel ist schon beendet.';
+  if (m.row.tournament_id) return 'Turnierspiel – hier spielen nur die beiden Gegner.';
   if (m.row.players.length >= 8) return 'Das Spiel ist voll (8 Spieler).';
   if (validateSettings(m.row.settings, m.row.players.length + 1)) return 'In diesem Modus passt kein weiterer Spieler dazu.';
   const probe = computeMatch(m.row.settings, [...m.row.players, { id: 'probe', name: '?' }], m.row.events);
@@ -283,6 +290,8 @@ function mutate(m: LiveMatch, fn: (events: MatchEvent[], state: MatchState) => M
     publish(m);
     await publishBoards(syncActive(m));
     if (statusChanged) notifyFriends(m.row.owner_id);
+    // a tournament match finished (or was taken back by undo): the bracket follows
+    if (statusChanged && m.row.tournament_id) await onTournamentMatch(m.row, state).catch((e) => console.error('[tournament]', e));
     return state;
   });
 }
@@ -300,7 +309,8 @@ boardEvents.on('dart', async (boardId: string, dart: DetectedDart) => {
   if (!m || m.row.status !== 'running') return;
   const bounce = dart.out === 'bounce';
   const hasPos = !bounce && Number.isFinite(dart.x) && Number.isFinite(dart.y);
-  const seg = bounce ? MISS : hasPos ? scoreFromCoords(dart.x!, dart.y!) : dart.seg;
+  // scored with the measured rings of that board (many boards have wider double / treble rings)
+  const seg = bounce ? MISS : hasPos ? scoreFromCoords(dart.x!, dart.y!, boardRings(boardId)) : dart.seg;
   const extra = { ...(typeof dart.id === 'string' ? { bid: dart.id } : {}), ...(bounce ? { out: 'bounce' as const } : {}) };
   await mutate(m, (events, state) =>
     // remote play: only the board of the player whose turn it is counts
@@ -379,6 +389,7 @@ const settingsSchema = z.discriminatedUnion('mode', [
     variant: z.enum(['standard', 'cutthroat']),
     legs: z.number().int(),
     maxRounds: z.number().int(),
+    targets: z.array(z.number().int()).max(21).optional(),
   }),
   z.object({
     mode: z.literal('atc'),
@@ -409,9 +420,23 @@ const createSchema = z.object({
     .max(8),
   boardId: z.string().nullish(),
   voiceMode: z.enum(['host', 'own']).optional(),
+  /** draw the order of the players (who starts, who follows) */
+  randomOrder: z.boolean().optional(),
+  /** a match of a tournament (bracket position) - settings and players come from the tournament */
+  tournament: z.object({ id: z.string().uuid(), round: z.number().int().min(1), slot: z.number().int().min(0) }).optional(),
   /** abort my own running match on the board */
   force: z.boolean().optional(),
 });
+
+/** Fisher-Yates with a cryptographic random source (nobody can predict the draw). */
+function shuffled<T>(list: T[]): T[] {
+  const out = list.slice();
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
 
 export async function matchRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('onRequest', authenticate);
@@ -419,16 +444,22 @@ export async function matchRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/matches', async (req) => {
     const user = userId(req);
     const body = parse(createSchema, req.body);
-    const err = validateSettings(body.settings, body.players.length);
-    if (err) throw new HttpError(400, err);
+    if (body.randomOrder) body.players = shuffled(body.players);
 
     // players: guests by name, me and friends by account
     const accountIds = body.players.map((p) => (p.self ? user : (p.userId ?? null)));
     const ids = accountIds.filter((x): x is string => !!x);
     if (new Set(ids).size !== ids.length) throw new HttpError(400, 'Ein Spieler ist doppelt eingetragen');
-    for (const id of ids) {
-      if (id !== user && !(await areFriends(user, id))) throw new HttpError(403, 'Spieler mit Konto müssen mit dir befreundet sein');
+    if (body.tournament) {
+      // the two opponents of the bracket (not necessarily friends), with the tournament's settings
+      body.settings = (await checkTournamentStart(body.tournament, user, accountIds)) as typeof body.settings;
+    } else {
+      for (const id of ids) {
+        if (id !== user && !(await areFriends(user, id))) throw new HttpError(403, 'Spieler mit Konto müssen mit dir befreundet sein');
+      }
     }
+    const err = validateSettings(body.settings, body.players.length);
+    if (err) throw new HttpError(400, err);
     const names = new Map(
       (await query<{ id: string; display_name: string }>('SELECT id, display_name FROM users WHERE id = ANY($1::uuid[])', [ids])).map(
         (u) => [u.id, u.display_name],
@@ -479,8 +510,19 @@ export async function matchRoutes(app: FastifyInstance): Promise<void> {
         );
       }
       const res = await client.query<MatchRow>(
-        'INSERT INTO matches(owner_id, board_id, settings, players, voice_pack_id, voice_mode) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
-        [user, body.boardId ?? null, JSON.stringify(body.settings), JSON.stringify(players), await activePackOf(user), body.voiceMode ?? 'host'],
+        `INSERT INTO matches(owner_id, board_id, settings, players, voice_pack_id, voice_mode, tournament_id, tournament_round, tournament_slot)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+        [
+          user,
+          body.boardId ?? null,
+          JSON.stringify(body.settings),
+          JSON.stringify(players),
+          await activePackOf(user),
+          body.voiceMode ?? 'host',
+          body.tournament?.id ?? null,
+          body.tournament?.round ?? null,
+          body.tournament?.slot ?? null,
+        ],
       );
       row = res.rows[0];
       for (const [i, p] of players.entries()) {
@@ -623,6 +665,43 @@ export async function matchRoutes(app: FastifyInstance): Promise<void> {
     return { match: summaryOf(m), state: m.state };
   });
 
+  /** Coffee break: the player is skipped until the break ends. Any player of the match may set it. */
+  app.post<{ Params: { id: string; index: string } }>('/api/matches/:id/players/:index/pause', async (req) => {
+    const m = await loadControllable(req.params.id, userId(req));
+    const index = Number(req.params.index);
+    const body = parse(z.object({ on: z.boolean() }), req.body);
+    const state = await mutate(m, (events, st) => {
+      if (st.finished) throw new HttpError(409, 'Spiel ist beendet');
+      if (!m.row.players[index] || st.left[index]) throw new HttpError(404, 'Spieler nicht gefunden');
+      if (st.paused[index] === body.on) return null;
+      if (body.on && st.players.every((_, q) => q === index || st.paused[q] || st.left[q])) {
+        throw new HttpError(409, 'Einer muss weiterspielen – sonst das Spiel abbrechen');
+      }
+      return [...events, { t: 'pause', player: index, on: body.on, at: Date.now() }];
+    });
+    req.log.info({ match: m.row.id, player: index, on: body.on }, 'player break');
+    return { state };
+  });
+
+  /**
+   * A player leaves the running match for good (has to go): the others play on. With only two
+   * players left that would decide the match - then the match is aborted instead (see the app).
+   */
+  app.post<{ Params: { id: string; index: string } }>('/api/matches/:id/players/:index/kick', async (req) => {
+    const m = await loadControllable(req.params.id, userId(req));
+    const index = Number(req.params.index);
+    const state = await mutate(m, (events, st) => {
+      if (st.finished) throw new HttpError(409, 'Spiel ist beendet');
+      if (!m.row.players[index] || st.left[index]) throw new HttpError(404, 'Spieler nicht gefunden');
+      if (st.players.filter((_, q) => !st.left[q]).length <= 2) {
+        throw new HttpError(409, 'Mit nur zwei Spielern das Spiel abbrechen statt einen rauszuwerfen');
+      }
+      return [...events, { t: 'kick', player: index, at: Date.now() }];
+    });
+    req.log.info({ match: m.row.id, player: index }, 'player removed from the match');
+    return { state };
+  });
+
   app.get<{ Querystring: { status?: string; limit?: string } }>('/api/matches', async (req) => {
     const limit = Math.min(Number(req.query.limit ?? 50) || 50, 200);
     const status = req.query.status;
@@ -660,7 +739,15 @@ export async function matchRoutes(app: FastifyInstance): Promise<void> {
 
   app.post<{ Params: { id: string } }>('/api/matches/:id/undo', async (req) => {
     const m = await loadControllable(req.params.id, userId(req));
-    const state = await mutate(m, (events) => (events.length === 0 ? null : undoEvents(events)));
+    let undone = false;
+    const state = await mutate(m, (events) => {
+      if (events.length === 0) return null;
+      const out = undoEvents(events);
+      undone = events.slice(out.length).some((e) => e.t === 'dart');
+      return out;
+    });
+    // board statistics: how often a dart had to be taken back
+    if (undone) await query('UPDATE matches SET undos = undos + 1 WHERE id = $1', [m.row.id]).catch(() => undefined);
     return { state };
   });
 

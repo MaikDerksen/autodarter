@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { CALLER_DEFAULTS, REQUIRE_CALL_MAX, type CallerPrefs } from '@shared/voice';
 import { isAdmin } from './admin';
 import { config } from './config';
 import { query } from './db';
@@ -78,8 +79,18 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/auth/me', { onRequest: authenticate }, async (req) => {
     const u = await getUser(userId(req));
     if (!u) throw new HttpError(401, 'Benutzer existiert nicht mehr');
-    const [extra] = await query<{ voice_pack_id: string | null }>('SELECT voice_pack_id FROM users WHERE id = $1', [u.id]);
-    return { ...u, isAdmin: await isAdmin(u.id), voicePackId: extra?.voice_pack_id ?? null };
+    const [extra] = await query<{ voice_pack_id: string | null; require_call: string | null; require_call_on: boolean; caller_prefs: Partial<CallerPrefs> }>(
+      'SELECT voice_pack_id, require_call, require_call_on, caller_prefs FROM users WHERE id = $1',
+      [u.id],
+    );
+    return {
+      ...u,
+      isAdmin: await isAdmin(u.id),
+      voicePackId: extra?.voice_pack_id ?? null,
+      requireCall: extra?.require_call ?? null,
+      requireCallOn: extra?.require_call_on ?? true,
+      caller: { ...CALLER_DEFAULTS, ...(extra?.caller_prefs ?? {}) },
+    };
   });
 
   app.patch('/api/auth/me', { onRequest: authenticate }, async (req) => {
@@ -87,9 +98,22 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       z.object({
         displayName: z.string().trim().min(1).max(40).optional(),
         password: z.string().min(6).max(200).optional(),
+        /** text of the call before a turn, null = standard text */
+        requireCall: z.string().trim().max(REQUIRE_CALL_MAX).nullable().optional(),
+        requireCallOn: z.boolean().optional(),
+        caller: z.object({ atcNext: z.boolean().optional(), onlyScoring: z.boolean().optional() }).optional(),
       }),
       req.body,
     );
+    if (body.caller) {
+      await query('UPDATE users SET caller_prefs = caller_prefs || $2::jsonb WHERE id = $1', [userId(req), JSON.stringify(body.caller)]);
+    }
+    if (body.requireCall !== undefined) {
+      await query('UPDATE users SET require_call = $2 WHERE id = $1', [userId(req), body.requireCall || null]);
+    }
+    if (body.requireCallOn !== undefined) {
+      await query('UPDATE users SET require_call_on = $2 WHERE id = $1', [userId(req), body.requireCallOn]);
+    }
     if (body.displayName) {
       await query('UPDATE users SET display_name = $2 WHERE id = $1', [userId(req), body.displayName]);
     }

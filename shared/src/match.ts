@@ -20,6 +20,8 @@ export interface CricketSettings {
   legs: number;
   /** 0 = unlimited */
   maxRounds: number;
+  /** numbers that count (1–20, 25 = bull); missing = 20 to 15 and the bull */
+  targets?: number[];
 }
 
 /** Which fields of the target number count in Around the Clock. */
@@ -82,7 +84,22 @@ export interface NextEvent {
   at: number;
 }
 
-export type MatchEvent = DartEvent | NextEvent;
+/** A player takes a break (coffee): skipped until the break ends, the match goes on without them. */
+export interface PauseEvent {
+  t: 'pause';
+  player: number;
+  on: boolean;
+  at: number;
+}
+
+/** A player leaves the running match for good (counts as lost; the last one left wins). */
+export interface KickEvent {
+  t: 'kick';
+  player: number;
+  at: number;
+}
+
+export type MatchEvent = DartEvent | NextEvent | PauseEvent | KickEvent;
 
 export interface DartView {
   seg: Segment;
@@ -92,7 +109,7 @@ export interface DartView {
   y?: number;
   src: DartSource;
   eventIndex: number;
-  /** Around the Clock: the dart hit the target number. */
+  /** Around the Clock: the dart hit the target number. Cricket: the dart counted (marks or points). */
   hit?: boolean;
   /** bounced out / fell out of the board (MISS by rule) */
   out?: DartOut;
@@ -177,9 +194,20 @@ export interface MatchState {
   winner: number | null;
   stats: PlayerStats[];
   eventCount: number;
+  /** players on a break (skipped until they come back) */
+  paused: boolean[];
+  /** players who left the match (removed by a fellow player) */
+  left: boolean[];
 }
 
 export const CRICKET_TARGETS = [20, 19, 18, 17, 16, 15, 25];
+
+/** The numbers of a cricket match: as chosen (sorted high to low, bull last) or the standard ones. */
+export function cricketTargets(settings: MatchSettings): number[] {
+  if (settings.mode !== 'cricket' || !settings.targets?.length) return CRICKET_TARGETS;
+  const uniq = [...new Set(settings.targets)];
+  return [...uniq.filter((t) => t !== 25).sort((a, b) => b - a), ...(uniq.includes(25) ? [25] : [])];
+}
 
 export function emptyStats(): PlayerStats {
   return {
@@ -267,6 +295,11 @@ export function validateSettings(settings: MatchSettings, playerCount: number): 
     if (!Number.isInteger(settings.maxRounds) || settings.maxRounds < 0 || settings.maxRounds > 100) {
       return 'Ungültige Rundenbegrenzung.';
     }
+    if (settings.targets !== undefined) {
+      const t = settings.targets;
+      if (!Array.isArray(t) || t.length < 1 || t.length > 21 || new Set(t).size !== t.length) return 'Ungültige Cricket-Zahlen.';
+      if (!t.every((x) => Number.isInteger(x) && ((x >= 1 && x <= 20) || x === 25))) return 'Ungültige Cricket-Zahlen.';
+    }
     return null;
   }
   if (settings.mode === 'atc') {
@@ -303,6 +336,18 @@ export function computeMatch(settings: MatchSettings, players: PlayerInfo[], eve
   let turnWonLeg = false;
   let finished = false;
   let winner: number | null = null;
+  const paused = players.map(() => false);
+  const left = players.map(() => false);
+  const playing = (q: number) => !paused[q] && !left[q];
+  /** the next player who plays (not on a break, not gone); the player themself if nobody else does */
+  const nextPlaying = (from: number): number => {
+    for (let k = 1; k <= n; k++) {
+      const q = (from + k) % n;
+      if (playing(q)) return q;
+    }
+    return from;
+  };
+  const cTargets = cricketTargets(settings);
 
   const newTurn = (p: number): TurnView => {
     turnStart = { remaining: remaining[p] ?? 0, opened: opened[p] ?? false };
@@ -321,7 +366,8 @@ export function computeMatch(settings: MatchSettings, players: PlayerInfo[], eve
     };
   };
 
-  const startLeg = (starter: number) => {
+  const startLeg = (first: number) => {
+    const starter = playing(first) ? first : nextPlaying(first);
     leg = { starter, turns: [], winner: null };
     legs.push(leg);
     if (settings.mode === 'x01') {
@@ -341,8 +387,8 @@ export function computeMatch(settings: MatchSettings, players: PlayerInfo[], eve
       opened = players.map(() => true);
       atc = null;
       cricket = {
-        targets: CRICKET_TARGETS,
-        marks: players.map(() => CRICKET_TARGETS.map(() => 0)),
+        targets: cTargets,
+        marks: players.map(() => cTargets.map(() => 0)),
         points: players.map(() => 0),
       };
     }
@@ -437,7 +483,7 @@ export function computeMatch(settings: MatchSettings, players: PlayerInfo[], eve
   const applyCricketDart = (seg: Segment): number => {
     if (settings.mode !== 'cricket' || !cricket) return 0;
     const p = currentPlayer;
-    const ti = CRICKET_TARGETS.indexOf(seg.number);
+    const ti = cTargets.indexOf(seg.number);
     if (ti < 0 || seg.multiplier === 0) return 0;
     const value = seg.number;
     let counted = 0;
@@ -450,7 +496,7 @@ export function computeMatch(settings: MatchSettings, players: PlayerInfo[], eve
     }
     let gained = 0;
     if (extra > 0) {
-      const openOpponents = players.map((_, q) => q).filter((q) => q !== p && cricket!.marks[q][ti] < 3);
+      const openOpponents = players.map((_, q) => q).filter((q) => q !== p && !left[q] && cricket!.marks[q][ti] < 3);
       if (openOpponents.length > 0) {
         counted += extra;
         if (settings.variant === 'standard') {
@@ -466,7 +512,7 @@ export function computeMatch(settings: MatchSettings, players: PlayerInfo[], eve
     // win check
     const allClosed = cricket.marks[p].every((m) => m >= 3);
     if (allClosed) {
-      const others = cricket.points.filter((_, q) => q !== p);
+      const others = cricket.points.filter((_, q) => q !== p && !left[q]);
       const ok =
         others.length === 0 ||
         (settings.variant === 'standard'
@@ -505,8 +551,9 @@ export function computeMatch(settings: MatchSettings, players: PlayerInfo[], eve
   const cricketRoundLimitWinner = (): number => {
     const c = cricket!;
     const totalMarks = c.marks.map((m) => m.reduce((a, b) => a + Math.min(b, 3), 0));
-    let best = 0;
-    for (let q = 1; q < n; q++) {
+    let best = players.findIndex((_, q) => !left[q]);
+    for (let q = best + 1; q < n; q++) {
+      if (left[q]) continue;
       const better =
         settings.mode === 'cricket' && settings.variant === 'cutthroat'
           ? c.points[q] < c.points[best] || (c.points[q] === c.points[best] && totalMarks[q] > totalMarks[best])
@@ -516,36 +563,76 @@ export function computeMatch(settings: MatchSettings, players: PlayerInfo[], eve
     return best;
   };
 
+  /** a player stops playing now (break or gone): if it is their turn, the next player is up */
+  const stepAside = (p: number) => {
+    if (p !== currentPlayer || leg.winner !== null) return;
+    if (turn.darts.length > 0) finalizeTurn(); // the darts thrown so far count, like a turn that is over
+    currentPlayer = nextPlaying(p);
+    turn = newTurn(currentPlayer);
+  };
+
   startLeg(0);
 
   events.forEach((ev, idx) => {
     if (finished) return;
+    if (ev.t === 'pause') {
+      const p = ev.player;
+      if (p < 0 || p >= n || left[p]) return;
+      if (!ev.on) {
+        paused[p] = false;
+        return;
+      }
+      if (paused[p] || players.every((_, q) => q === p || !playing(q))) return; // nobody would be left to play
+      paused[p] = true;
+      stepAside(p);
+      return;
+    }
+    if (ev.t === 'kick') {
+      const p = ev.player;
+      if (p < 0 || p >= n || left[p]) return;
+      const rest = players.map((_, q) => q).filter((q) => q !== p && !left[q]);
+      if (rest.length === 0) return;
+      left[p] = true;
+      paused[p] = false;
+      if (rest.length === 1) {
+        // the last one standing wins the match
+        if (turn.darts.length > 0) finalizeTurn();
+        finished = true;
+        winner = rest[0];
+        return;
+      }
+      if (rest.every((q) => paused[q])) paused[rest[0]] = false; // somebody has to play
+      stepAside(p);
+      return;
+    }
     if (ev.t === 'dart') {
       if (turn.complete) return;
       // the dart belongs to the turn before it is scored, so a leg-winning dart is counted (darts, average, best leg)
       const view: DartView = { seg: ev.seg, label: segmentLabel(ev.seg), points: 0, x: ev.x, y: ev.y, src: ev.src, eventIndex: idx };
       if (ev.out) view.out = ev.out;
       turn.darts.push(view);
+      const marksBefore = turn.marks;
       const pts =
         settings.mode === 'x01' ? applyX01Dart(ev.seg) : settings.mode === 'atc' ? applyAtcDart(ev.seg) : applyCricketDart(ev.seg);
       view.points = settings.mode === 'cricket' ? segmentScore(ev.seg) : pts;
       if (settings.mode === 'atc') view.hit = pts > 0;
+      else if (settings.mode === 'cricket') view.hit = turn.marks > marksBefore; // marks or points: the dart counted
       if (turn.darts.length >= 3) turn.complete = true;
       return;
     }
     // next
     if (leg.winner !== null) {
       finalizeTurn();
-      startLeg((leg.starter + 1) % n);
+      startLeg(nextPlaying(leg.starter));
       return;
     }
     finalizeTurn();
-    currentPlayer = (currentPlayer + 1) % n;
+    currentPlayer = nextPlaying(currentPlayer);
+    const turnsOf = (q: number) => leg.turns.filter((t) => t.player === q).length;
     if (
       settings.mode === 'cricket' &&
       settings.maxRounds > 0 &&
-      currentPlayer === leg.starter &&
-      leg.turns.length >= settings.maxRounds * n
+      players.every((_, q) => !playing(q) || turnsOf(q) >= settings.maxRounds)
     ) {
       turn = newTurn(currentPlayer);
       turnFinalized = true; // placeholder turn, never recorded
@@ -570,7 +657,7 @@ export function computeMatch(settings: MatchSettings, players: PlayerInfo[], eve
     legs,
     legsWon,
     currentPlayer,
-    round: Math.floor(leg.turns.length / n) + 1,
+    round: leg.turns.filter((t) => t.player === currentPlayer).length + 1,
     turn,
     dartsLeft,
     awaitingNext: !finished && turn.complete,
@@ -583,15 +670,21 @@ export function computeMatch(settings: MatchSettings, players: PlayerInfo[], eve
     winner,
     stats,
     eventCount: events.length,
+    paused,
+    left,
   };
 }
 
 /** Remove the last dart (and any trailing "next" events after it). */
 export function undoEvents(events: MatchEvent[]): MatchEvent[] {
   const out = events.slice();
+  const last = out[out.length - 1];
+  // a break or a kick is taken back on its own
+  if (last && (last.t === 'pause' || last.t === 'kick')) return out.slice(0, -1);
   while (out.length > 0) {
     const ev = out.pop()!;
     if (ev.t === 'dart') break;
+    if (ev.t !== 'next') continue;
     // a lonely "next" with no dart before it: drop just that one
     if (!out.some((e) => e.t === 'dart')) break;
   }
@@ -600,7 +693,7 @@ export function undoEvents(events: MatchEvent[]): MatchEvent[] {
 
 export function defaultSettings(mode: GameMode): MatchSettings {
   if (mode === 'x01') return { mode: 'x01', startScore: 301, inMode: 'straight', outMode: 'double', legs: 1 };
-  if (mode === 'atc') return { mode: 'atc', hits: 'any', skip: false, bull: true, legs: 1 };
+  if (mode === 'atc') return { mode: 'atc', hits: 'any', skip: true, bull: true, legs: 1 };
   return { mode: 'cricket', variant: 'standard', legs: 1, maxRounds: 20 };
 }
 
@@ -621,5 +714,7 @@ export function describeSettings(s: MatchSettings): string {
     const hits = s.hits === 'double' ? ' · Doubles' : s.hits === 'triple' ? ' · Triples' : '';
     return `Around the Clock${hits}${s.skip && s.hits === 'any' ? ' · Sprünge' : ''}${s.bull ? ' · mit Bull' : ''}${legs}`;
   }
-  return `Cricket ${s.variant === 'cutthroat' ? 'Cut-Throat' : 'Standard'}${s.maxRounds ? ` · ${s.maxRounds} Runden` : ''}${legs}`;
+  const custom = s.targets?.length ? cricketTargets(s) : null;
+  const nums = custom ? ` · ${custom.map((t) => (t === 25 ? 'Bull' : t)).join(' ')}` : '';
+  return `Cricket ${s.variant === 'cutthroat' ? 'Cut-Throat' : 'Standard'}${nums}${s.maxRounds ? ` · ${s.maxRounds} Runden` : ''}${legs}`;
 }

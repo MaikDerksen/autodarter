@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { segmentName } from '@shared/board';
 import {
   CRICKET_TARGETS,
+  cricketTargets as cricketTargetsOf,
   computeMatch,
   describeSettings,
   mergeStats,
@@ -428,7 +429,7 @@ export function computeStats(input: {
         cricketTurns++;
         marksPerTurn[Math.max(0, Math.min(9, t.marks))]++;
         for (const d of t.darts) {
-          if (d.seg.multiplier > 0 && cricketTargets.has(d.seg.number)) {
+          if (d.seg.multiplier > 0 && cricketTargetsOf(r.settings).includes(d.seg.number)) {
             cricketTargets.set(d.seg.number, (cricketTargets.get(d.seg.number) ?? 0) + d.seg.multiplier);
           }
         }
@@ -532,7 +533,9 @@ export function computeStats(input: {
         legsPlayed: acc.cricket.legsPlayed,
         turns: cricketTurns,
         marksPerTurn,
-        targets: CRICKET_TARGETS.map((target) => ({ target, marks: cricketTargets.get(target) ?? 0 })),
+        targets: [...cricketTargets.keys()]
+          .sort((a, b) => (a === 25 ? 1 : b === 25 ? -1 : b - a))
+          .map((target) => ({ target, marks: cricketTargets.get(target) ?? 0 })),
         bestMatchMpr: bestMatchMpr === null ? null : r2(bestMatchMpr),
         series: cricketSeries.reverse(),
       }
